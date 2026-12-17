@@ -1,0 +1,79 @@
+{
+  "name": "m-vi-deploy",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Run and schedule the Vietnamese fine-tuning steps on your own GPU PCs over SSH (macOS Apple Silicon).",
+  "author": "m-vi",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "release": "bash scripts/release.sh"
+  },
+  "build": {
+    "appId": "com.mvi.deploy",
+    "productName": "m-vi Deploy",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "remote/**/*",
+      "!**/__pycache__/**",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "electron/icon.png",
+      "darkModeSupport": true,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "notarize": true
+    },
+    "dmg": {
+      "title": "m-vi Deploy ${version}",
+      "sign": true
+    },
+    "npmRebuild": false,
+    "artifactName": "m-vi-Deploy-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "m-vi Deploy"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "phases": [
+    { "id": "p0", "title": "Phase 0: Setup and baseline" },
+    { "id": "p1", "title": "Phase 1: Continued pretraining on Vietnamese" },
+    { "id": "p2", "title": "Phase 2: Instruction tuning (SFT)" },
+    { "id": "p3", "title": "Phase 3: DPO (optional)" },
+    { "id": "p4", "title": "Phase 4: Review and ship" }
+  ],
+  "steps": [
+    { "id": "check", "phase": "p0", "title": "Check the PC", "desc": "GPU, NVIDIA driver, disk, RAM, internet. Changes nothing." },
+    { "id": "setup", "phase": "p0", "title": "Install training environment", "desc": "Python 3.11 + PyTorch 2.7.1 (CUDA 12.6) + transformers + peft, all inside ~/.mvi. No sudo. About 5 GB." },
+    { "id": "smoke", "phase": "p0", "title": "Smoke test + speed", "desc": "A few LoRA steps on all GPUs with the chosen model. Prints tokens/sec and peak VRAM, saves nothing." },
+    { "id": "eval_base", "phase": "p0", "title": "Baseline score", "desc": "Belebele (vi) and Global-MMLU (vi) on the untouched model." },
+
+    { "id": "data_cpt", "phase": "p1", "title": "Prepare Vietnamese text", "desc": "Streams FineWeb2 vie_Latn + Vietnamese Wikipedia, plus 10% English and 5% code. Filters, dedupes, tokenizes." },
+    { "id": "train_cpt", "phase": "p1", "title": "Continued pretraining", "desc": "LoRA on the prepared text. Saves a checkpoint and resumes after blocked hours.", "resumable": true },
+    { "id": "eval_cpt", "phase": "p1", "title": "Score after pretraining", "desc": "Same benchmarks, to compare with the baseline." },
+
+    { "id": "data_sft", "phase": "p2", "title": "Prepare conversations", "desc": "Vietnamese rows from Aya, plus ~/.mvi/data/sft.jsonl if you add one ({\"prompt\":..., \"response\":...} per line)." },
+    { "id": "train_sft", "phase": "p2", "title": "Instruction tuning", "desc": "LoRA on the conversations, on top of Phase 1 if it was trained. Resumes after blocked hours.", "resumable": true },
+    { "id": "eval_sft", "phase": "p2", "title": "Score after SFT", "desc": "Same benchmarks again." },
+
+    { "id": "data_dpo", "phase": "p3", "title": "Prepare preference pairs", "desc": "Needs your own ~/.mvi/data/dpo.jsonl ({\"prompt\":..., \"chosen\":..., \"rejected\":...} per line).", "optional": true },
+    { "id": "train_dpo", "phase": "p3", "title": "DPO training", "desc": "LoRA with the DPO loss, on top of SFT. Resumes after blocked hours.", "resumable": true, "optional": true },
+    { "id": "eval_dpo", "phase": "p3", "title": "Score after DPO", "desc": "Same benchmarks again.", "optional": true },
+
+    { "id": "samples", "phase": "p4", "title": "Sample answers", "desc": "The newest model answers Vietnamese test questions, for you to read in the Results tab." },
+    { "id": "export", "phase": "p4", "title": "Export GGUF", "desc": "Merges the LoRAs and converts to Q8 GGUF for Ollama / llama.cpp, in ~/.mvi/work/export." }
+  ]
+}

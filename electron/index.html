@@ -1,0 +1,197 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<title>m-vi Deploy</title>
+<style>
+  body { font: 13px -apple-system, system-ui, sans-serif; margin: 0; background: #0f1115; color: #e6e6e6; display: flex; height: 100vh; color-scheme: dark; }
+  aside { width: 330px; padding: 16px; overflow-y: auto; border-right: 1px solid #262a33; box-sizing: border-box; }
+  main { flex: 1; display: flex; flex-direction: column; padding: 16px; min-width: 0; min-height: 0; }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  label { display: block; margin: 8px 0 2px; color: #9aa3b2; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  input, select { width: 100%; box-sizing: border-box; padding: 6px 8px; background: #181b22; color: #e6e6e6; border: 1px solid #2b303b; border-radius: 6px; }
+  input[type=checkbox] { width: auto; margin: 0; }
+  label.check { display: flex; gap: 7px; align-items: center; text-transform: none; letter-spacing: 0; font-size: 12px; margin-top: 10px; }
+  button { padding: 7px 12px; border-radius: 6px; border: 1px solid #2b303b; background: #1d212a; color: #e6e6e6; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: #3b4352; }
+  button.primary { background: #2f6df6; border-color: #2f6df6; font-weight: 600; }
+  button.small { padding: 4px 9px; font-size: 12px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  small { color: #7c8596; display: block; margin-top: 6px; line-height: 1.4; }
+  .pc { border: 1px solid #262a33; border-radius: 8px; padding: 10px; margin-bottom: 8px; cursor: pointer; background: #12151b; }
+  .pc.sel { border-color: #2f6df6; background: #131a2a; }
+  .pc b { display: block; }
+  .pc .st { font-size: 12px; margin-top: 4px; color: #9aa3b2; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #4b5363; }
+  .dot.free { background: #3fb868; } .dot.run { background: #e0a93b; } .dot.block { background: #e5484d; }
+  details.sec { border: 1px solid #262a33; border-radius: 8px; margin: 12px 0; padding: 0 10px 10px; background: #12151b; }
+  details.sec > summary { cursor: pointer; font-weight: 600; padding: 9px 0; }
+  #msg { margin-top: 10px; font-size: 12px; white-space: pre-wrap; line-height: 1.4; }
+  #msg.err { color: #ff9b9b; } #msg.ok { color: #7be0a0; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button.on { background: #2f6df6; border-color: #2f6df6; }
+  .view { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  .view.on { display: flex; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .bar input, .bar select { width: auto; }
+  .split { flex: 1; display: grid; grid-template-columns: minmax(380px, 1fr) minmax(280px, 1fr); gap: 12px; min-height: 0; }
+  #phases { overflow-y: auto; }
+  .phase h3 { font-size: 12px; color: #cfd6e4; margin: 14px 0 6px; }
+  .phase:first-child h3 { margin-top: 0; }
+  .step { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border: 1px solid #262a33; border-radius: 8px; margin-bottom: 6px; background: #12151b; }
+  .step input { margin-top: 3px; }
+  .step .body { flex: 1; min-width: 0; }
+  .step .desc { color: #7c8596; font-size: 11.5px; margin-top: 2px; line-height: 1.35; }
+  .badge { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid #2b303b; color: #9aa3b2; margin-left: 6px; }
+  .badge.running, .badge.pausing, .badge.stopping { border-color: #e0a93b; color: #e0a93b; }
+  .badge.done { border-color: #3fb868; color: #3fb868; }
+  .badge.failed { border-color: #e5484d; color: #e5484d; }
+  .badge.paused, .badge.queued { border-color: #7fb1ff; color: #7fb1ff; }
+  .right { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+  #queue { max-height: 38%; overflow-y: auto; border: 1px solid #262a33; border-radius: 8px; padding: 6px 8px; }
+  .job { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid #1d212a; }
+  .job:last-child { border-bottom: 0; }
+  .job .what { flex: 1; min-width: 0; cursor: pointer; }
+  .job .sub { font-size: 11px; color: #7c8596; }
+  .job.viewing .what { color: #7fb1ff; }
+  pre { flex: 1; margin: 0; overflow: auto; background: #0a0c10; border: 1px solid #262a33; border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-word; font: 11.5px ui-monospace, Menlo, monospace; min-height: 60px; }
+  #gpus { font-size: 11.5px; color: #9aa3b2; }
+  .muted { color: #7c8596; }
+  .when { border: 1px solid #262a33; border-radius: 8px; padding: 12px; background: #12151b; margin-bottom: 8px; }
+  .when b { display: block; margin-bottom: 10px; }
+  #grid { display: grid; grid-template-columns: 38px repeat(48, 1fr); gap: 2px; user-select: none; }
+  #grid .day { font-size: 11px; color: #9aa3b2; display: flex; align-items: center; }
+  #grid .hour { font-size: 10px; color: #7c8596; grid-column: span 4; }
+  #grid .cell { height: 30px; border-radius: 3px; background: #17301f; cursor: crosshair; }
+  #grid .cell.b { background: #8f2b2f; }
+  .legend { display: flex; gap: 16px; margin: 12px 0; font-size: 12px; color: #9aa3b2; align-items: center; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -3px; margin-right: 6px; }
+  table { border-collapse: collapse; margin-bottom: 14px; }
+  th, td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid #262a33; }
+  th { color: #9aa3b2; font-weight: 500; font-size: 11px; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<aside>
+  <h1 style="display:flex;align-items:center;gap:8px"><img src="icon.png" width="26" height="26" alt="" />m-vi Deploy</h1>
+  <div id="pcs"></div>
+  <details class="sec" open>
+    <summary>Connection</summary>
+    <label>Name</label><input id="name" />
+    <label>Server IP address or domain</label><input id="host" placeholder="192.168.1.50" spellcheck="false" />
+    <label>SSH port</label><input id="port" type="number" min="1" max="65535" />
+    <label>Username</label><input id="user" spellcheck="false" autocapitalize="off" />
+    <label>Password</label><input id="password" type="password" autocomplete="off" />
+    <label class="check"><input type="checkbox" id="remember" /> Remember the password (encrypted on this computer)</label>
+    <div class="acts">
+      <button class="primary" id="connectBtn">Save &amp; connect</button>
+      <button id="installBtn">Install / update agent</button>
+    </div>
+    <div id="msg"></div>
+  </details>
+  <details class="sec">
+    <summary>Training settings for this PC</summary>
+    <label>Base model</label>
+    <select id="p-model">
+      <option>Qwen/Qwen3-0.6B-Base</option>
+      <option>Qwen/Qwen3-1.7B-Base</option>
+      <option>Qwen/Qwen3-4B-Base</option>
+    </select>
+    <label>Pretraining tokens (millions)</label><input id="p-cpt_tokens_m" type="number" min="0.05" step="any" />
+    <label>SFT conversations (max)</label><input id="p-sft_max_rows" type="number" min="1" />
+    <label>Sequence length</label><input id="p-seq_len" type="number" min="64" />
+    <label>Batch size per GPU</label><input id="p-batch_size" type="number" min="1" />
+    <label>Gradient accumulation</label><input id="p-grad_accum" type="number" min="1" />
+    <label>LoRA rank</label><input id="p-lora_r" type="number" min="1" />
+    <label>Learning rate</label><input id="p-lr" type="number" step="any" />
+    <label>Questions per benchmark</label><input id="p-eval_limit" type="number" min="1" />
+    <div class="acts"><button id="profileBtn">Save settings</button></div>
+    <small>Used by steps you queue from now on. Don't change them while a training step is paused: it could no longer resume.</small>
+  </details>
+  <details class="sec" open>
+    <summary>☁️ Settings in S3 (other Macs)</summary>
+    <div class="acts">
+      <button class="primary" id="cloudSaveBtn">Save settings</button>
+      <button id="cloudLoadBtn">Load settings</button>
+    </div>
+    <div id="cloudMsg" style="margin-top:8px;font-size:12px;white-space:pre-wrap;line-height:1.4"></div>
+    <small>Saves both PCs (address, username, training settings, and passwords where "Remember" is ticked, encrypted) to a private S3 bucket in your AWS account. On another Mac: run <code>aws configure</code> with the same AWS access, open the app, and it loads by itself. Schedules and the job queue live on the PCs, so they're already there.</small>
+  </details>
+</aside>
+<main>
+  <div class="tabs">
+    <button data-view="steps" class="on">Steps</button>
+    <button data-view="schedule">Schedule</button>
+    <button data-view="results">Results</button>
+  </div>
+
+  <div class="view on" id="view-steps">
+    <div class="bar">
+      <button class="primary" id="runBtn">▶ Run selected</button>
+      <span class="muted">or at</span>
+      <input type="datetime-local" id="when" />
+      <button id="scheduleBtn">🕒 Schedule selected</button>
+      <button id="selectMainBtn">Select all (without DPO)</button>
+      <button id="selectNoneBtn">Select none</button>
+    </div>
+    <div class="split">
+      <div id="phases"></div>
+      <div class="right">
+        <div id="gpus"></div>
+        <div class="bar" style="margin:0"><b style="flex:1">Queue</b><button class="small" id="clearBtn">Clear finished</button></div>
+        <div id="queue"></div>
+        <pre id="log"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="view" id="view-schedule">
+    <div class="when">
+      <b>When may training run on <span id="schedulePc"></span>?</b>
+      <div class="bar">
+        <button class="primary" id="nightBtn">🌙 Only at night (19:00–07:00)</button>
+        <button id="anyBtn">Any time</button>
+      </div>
+      <div class="bar" style="margin:0">
+        <span class="muted">or only from</span>
+        <select id="from"></select>
+        <span class="muted">to</span>
+        <select id="to"></select>
+        <label class="check" style="margin:0"><input type="checkbox" id="weekends" /> and all day Saturday + Sunday</label>
+        <button id="applyHoursBtn">Set these hours</button>
+      </div>
+    </div>
+    <small style="margin:0 0 10px">These save to the PC right away. For exceptions, paint the week below and press Save.</small>
+    <div id="grid"></div>
+    <div class="legend">
+      <span><i style="background:#17301f"></i>Free: training may run</span>
+      <span><i style="background:#8f2b2f"></i>Blocked: you need the PC</span>
+      <span id="freeHours"></span>
+    </div>
+    <small style="margin:0 0 12px">Click or drag to paint. Training pauses a bit before a red block starts, saves its progress, and continues by itself when the block is over. Each PC has its own hours.</small>
+    <div class="bar">
+      <span class="muted">Time zone</span>
+      <input id="tz" spellcheck="false" style="width:180px" />
+      <span class="muted">Start pausing</span>
+      <input id="lead" type="number" min="3" max="120" style="width:64px" />
+      <span class="muted">minutes before a block</span>
+    </div>
+    <div class="bar">
+      <button class="primary" id="saveScheduleBtn">Save to this PC</button>
+      <button id="saveBothBtn">Save to both PCs</button>
+      <button id="revertBtn">Discard changes</button>
+      <span id="scheduleMsg"></span>
+    </div>
+  </div>
+
+  <div class="view" id="view-results">
+    <div id="scores"></div>
+    <div class="bar"><span class="muted">Sample answers</span><select id="sampleSel"></select></div>
+    <pre id="sample"></pre>
+  </div>
+</main>
+<script src="renderer.js"></script>
+</body>
+</html>
