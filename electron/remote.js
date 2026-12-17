@@ -32,6 +32,55 @@ function agentPath() {
   return process.env.SSH_AUTH_SOCK || null;
 }
 
+// Settings from ~/.ssh/config, as OpenSSH resolves them (`ssh -G`): HostName and ProxyCommand,
+// e.g. `ProxyCommand cloudflared access ssh --hostname %h` for a Cloudflare Tunnel.
+// No ssh client on this computer (or no config): connect directly.
+function sshConfig(c) {
+  const { spawnSync } = require("child_process");
+  const r = spawnSync(process.platform === "win32" ? "ssh.exe" : "ssh",
+    ["-G", "-p", String(c.port), "-l", c.user, c.host], { encoding: "utf8", timeout: 5000, windowsHide: true });
+  const out = { hostname: c.host, proxy: null };
+  if (r.status !== 0 || !r.stdout) return out;
+  for (const line of r.stdout.split("\n")) {
+    const i = line.indexOf(" ");
+    const k = line.slice(0, i).toLowerCase(), v = line.slice(i + 1).trim();
+    if (k === "hostname" && v) out.hostname = v;
+    if (k === "proxycommand" && v && v.toLowerCase() !== "none") out.proxy = v;
+  }
+  if (out.proxy) {
+    out.proxy = out.proxy.replace(/%(.)/g, (m, t) =>
+      ({ h: out.hostname, p: String(c.port), r: c.user, n: c.host, "%": "%" })[t] ?? m);
+  }
+  return out;
+}
+
+// Runs the ProxyCommand and gives ssh2 its stdin/stdout as the connection.
+function proxySocket(command, onError) {
+  const { spawn } = require("child_process");
+  const { Duplex } = require("stream");
+  const extra = process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"];
+  const env = { ...process.env, PATH: [process.env.PATH, ...extra].filter(Boolean).join(path.delimiter) };
+  const child = process.platform === "win32"
+    ? spawn("cmd.exe", ["/d", "/s", "/c", command], { env, windowsHide: true })
+    : spawn("/bin/sh", ["-c", command], { env });
+  let errText = "";
+  child.stderr.on("data", (d) => (errText = (errText + d).slice(-2000)));
+  const sock = new Duplex({
+    read() {},
+    write(chunk, enc, cb) { child.stdin.write(chunk, enc, cb); },
+    final(cb) { child.stdin.end(); cb(); },
+    destroy(err, cb) { child.kill(); cb(err); },
+  });
+  child.stdout.on("data", (d) => sock.push(d));
+  child.stdout.on("end", () => sock.push(null));
+  child.stdin.on("error", () => {});
+  child.on("error", (e) => onError(new Error(`Could not start the ProxyCommand from ~/.ssh/config (${e.message}).`)));
+  child.on("exit", (code) => {
+    if (code) onError(new Error(`The ProxyCommand from ~/.ssh/config stopped: ${errText.trim().split("\n").pop() || `exit code ${code}`}`));
+  });
+  return { sock, child };
+}
+
 class HostKeyChanged extends Error {}
 
 function hostVerifier(c, dataDir) {
@@ -72,12 +121,13 @@ function run(c, dataDir, command, input = "", timeoutMs = 30000) {
   if (bad) return Promise.reject(new Error(bad));
   return new Promise((resolve, reject) => {
     const conn = new Client();
-    let settled = false;
+    let settled = false, proxy = null;
     const finish = (fn, v) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       conn.end();
+      if (proxy) setTimeout(() => proxy.child.kill(), 1000);
       fn(v);
     };
     const timer = setTimeout(() => finish(reject, new Error(`${c.host} did not answer in time.`)), timeoutMs);
@@ -97,10 +147,15 @@ function run(c, dataDir, command, input = "", timeoutMs = 30000) {
       });
     });
     conn.on("error", (err) => finish(reject, new Error(friendly(err, c, dataDir))));
+    const cfg = sshConfig(c);
     const opts = {
-      host: c.host, port: c.port, username: c.user, readyTimeout: 12000, keepaliveInterval: 10000,
+      host: cfg.hostname, port: c.port, username: c.user, readyTimeout: cfg.proxy ? 30000 : 12000, keepaliveInterval: 10000,
       hostVerifier: hostVerifier(c, dataDir),
     };
+    if (cfg.proxy) {
+      proxy = proxySocket(cfg.proxy, (e) => finish(reject, e));
+      opts.sock = proxy.sock;
+    }
     if (c.password) {
       Object.assign(opts, { password: c.password, tryKeyboard: true });
       conn.on("keyboard-interactive", (_n, _i, _l, prompts, reply) => reply(prompts.map(() => c.password)));
