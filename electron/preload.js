@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("mvi", {
   savePc: call("pcs:save"),
   install: call("agent:install"),
   status: call("agent:status"),
+  services: call("agent:services"),
   add: call("agent:add"),
   stop: call("agent:stop"),
   clear: call("agent:clear"),

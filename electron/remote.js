@@ -198,12 +198,12 @@ async function install(c, dataDir) {
   return run(c, dataDir, INSTALLER, JSON.stringify(agentFiles()), 60000);
 }
 
-const COMMANDS = new Set(["add", "stop", "clear", "config", "status"]);
+const COMMANDS = new Set(["add", "stop", "clear", "config", "status", "services"]);
 
 async function agent(c, dataDir, command, payload) {
   if (!COMMANDS.has(command)) throw new Error("unknown agent command");
   const out = await run(c, dataDir, `python3 ~/.mvi/agent.py ${command}`, JSON.stringify(payload || {}));
-  return command === "status" ? JSON.parse(out) : out;
+  return command === "status" || command === "services" ? JSON.parse(out) : out;
 }
 
 module.exports = { install, agent, problemWith };

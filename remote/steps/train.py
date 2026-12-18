@@ -32,7 +32,7 @@ if cuda:
     device = torch.device("cuda", local)
 else:
     device = torch.device("cpu")
-dist.init_process_group("nccl" if cuda else "gloo")
+dist.init_process_group(os.environ.get("MVI_BACKEND", "nccl") if cuda else "gloo")
 main = rank == 0
 
 
@@ -86,7 +86,11 @@ if steps == 0:
 order = np.random.default_rng(42).permutation(n)
 
 # fp32 on purpose: Maxwell/Pascal get nothing from fp16, and bf16-trained models can overflow in it
+if not main:
+    dist.barrier()  # rank 0 downloads the model once; the others then load it from the cache
 model = common.load_model(p, previous, device, torch.float32)
+if main:
+    dist.barrier()
 model.config.use_cache = False
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
 
@@ -95,7 +99,14 @@ model = get_peft_model(model, LoraConfig(
     r=int(p["lora_r"]), lora_alpha=2 * int(p["lora_r"]), lora_dropout=0.0,
     target_modules="all-linear", task_type="CAUSAL_LM"))
 model.enable_input_require_grads()
-model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+# Checkpointing recomputes activations (~30% slower) to save memory. "auto": only when the
+# weights take more than a third of the GPU; small models train faster without it.
+weights = sum(x.numel() * x.element_size() for x in model.parameters())
+gpu_total = torch.cuda.get_device_properties(local).total_memory if cuda else 0
+ckpt_setting = str(p.get("checkpointing", "auto"))
+use_ckpt = ckpt_setting == "on" or (ckpt_setting == "auto" and cuda and weights > gpu_total / 3)
+if use_ckpt:
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 model.train()
 
 params = [x for x in model.parameters() if x.requires_grad]
@@ -112,7 +123,7 @@ if ckpt_path and os.path.exists(ckpt_path):
     step = ck["step"]
     log(f"Resuming from step {step}/{steps}")
 
-ddp = DDP(model, device_ids=[local] if cuda else None, find_unused_parameters=True)
+ddp = DDP(model, device_ids=[local] if cuda else None, find_unused_parameters=False)
 
 
 def save_checkpoint():
@@ -157,7 +168,8 @@ def loss_for(idx):
     return F.cross_entropy(logits[:, :-1].reshape(-1, logits.size(-1)), labels[:, 1:].reshape(-1), ignore_index=-100)
 
 
-log(f"{kind}: {p['model']} on {world} x {torch.cuda.get_device_name(local) if cuda else 'CPU'}, {steps} steps")
+log(f"{kind}: {p['model']} on {world} x {torch.cuda.get_device_name(local) if cuda else 'CPU'}, {steps} steps, "
+    f"GPU sync {dist.get_backend()}, gradient checkpointing {'on' if use_ckpt else 'off'}")
 t0 = last_log = last_save = time.time()
 first = step
 while step < steps:

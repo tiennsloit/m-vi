@@ -96,6 +96,12 @@ handle("agent:add", async (i, steps, startAt) => {
 });
 handle("agent:stop", (i, id) => remote.agent(conn(index(i)), dataDir(), "stop", { id }));
 handle("agent:clear", (i) => remote.agent(conn(index(i)), dataDir(), "clear"));
+handle("agent:services", (i, action, id) => {
+  const k = index(i);
+  if (!["list", "start", "stop", "forget"].includes(action)) throw new Error("unknown action");
+  // the saved PC password doubles as the sudo password for systemd services; it travels on stdin only
+  return remote.agent(conn(k), dataDir(), "services", { action, id: String(id || ""), sudo_password: action === "list" ? "" : passwords[k] || "" });
+});
 handle("agent:schedule", (i, schedule) => remote.agent(conn(index(i)), dataDir(), "config", { schedule }));
 
 function createWindow() {

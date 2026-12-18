@@ -69,7 +69,7 @@ def adapters_through(p, stage):
 def load_model(p, adapters, device, dtype):
     from peft import PeftModel
     from transformers import AutoModelForCausalLM
-    model = AutoModelForCausalLM.from_pretrained(p["model"], torch_dtype=dtype, attn_implementation="sdpa")
+    model = AutoModelForCausalLM.from_pretrained(p["model"], dtype=dtype, attn_implementation="sdpa")
     for a in adapters:
         print(f"merging {a}", flush=True)
         model = PeftModel.from_pretrained(model, a).merge_and_unload()

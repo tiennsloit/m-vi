@@ -8,6 +8,7 @@ talks to it over SSH with the other commands, so the app does not need to stay o
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -291,6 +292,172 @@ def gpu_info():
         return []
 
 
+# ---- Other programs on the GPUs (e.g. musicgen under pm2, whisper as a systemd service) ----
+# Found automatically from nvidia-smi and remembered in services.json, so a stopped one keeps
+# its Start button. Only remembered pm2 apps and systemd services can be stopped or started.
+SERVICES = os.path.join(HOME, "services.json")
+NEVER = ("cron.service", "ssh.service", "sshd.service", "gdm.service", "gdm3.service", "lightdm.service",
+         "sddm.service", "display-manager.service", "dbus.service", "nvidia-persistenced.service")
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_.@-]{1,80}$")
+
+
+def run_cmd(args, input_text=None, timeout=30):
+    try:
+        r = subprocess.run(args, input=input_text, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def gpu_apps():
+    """{pid: MiB} for every process using a GPU."""
+    code, out, _ = run_cmd(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], timeout=8)
+    apps = {}
+    for line in out.splitlines() if code == 0 else []:
+        try:
+            pid, mem = (int(x) for x in line.split(","))
+            apps[pid] = apps.get(pid, 0) + mem
+        except ValueError:
+            pass
+    return apps
+
+
+def proc_read(pid, name):
+    try:
+        with open(f"/proc/{pid}/{name}", "rb") as f:
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def ancestors(pid):
+    seen = []
+    while pid > 1 and pid not in seen and len(seen) < 50:
+        seen.append(pid)
+        stat = proc_read(pid, "stat")
+        try:
+            pid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (IndexError, ValueError):
+            break
+    return seen
+
+
+def pm2_apps():
+    """[{name, status, pid}] from pm2, or [] when pm2 is not installed."""
+    code, out, _ = run_cmd(["pm2", "jlist"], timeout=20)
+    start = out.find("\n[") + 1 if not out.startswith("[") else 0  # pm2 may print warnings first
+    try:
+        items = json.loads(out[start:]) if code == 0 else []
+    except ValueError:
+        return []
+    return [{"name": a.get("name", ""), "status": a.get("pm2_env", {}).get("status", ""), "pid": a.get("pid") or 0}
+            for a in items]
+
+
+def unit_of(pid):
+    """("system"|"user", "name.service") from the process's cgroup, or None."""
+    cg = proc_read(pid, "cgroup").strip().split("::")[-1]
+    parts = cg.split("/")
+    units = [p for p in parts if p.endswith(".service")]
+    if not units:
+        return None
+    unit = units[-1]
+    scope = "user" if "user@" in cg and not unit.startswith("user@") else "system"
+    return scope, unit
+
+
+def discover(known):
+    apps = gpu_apps()
+    pm2 = pm2_apps()
+    pm2_by_pid = {a["pid"]: a["name"] for a in pm2 if a["pid"]}
+    for pid in apps:
+        if "MVI_JOB=" in proc_read(pid, "environ"):
+            continue  # our own training
+        chain = ancestors(pid)
+        name = next((pm2_by_pid[p] for p in chain if p in pm2_by_pid), None)
+        if name and SAFE_NAME.match(name):
+            known.setdefault(f"pm2:{name}", {"kind": "pm2", "name": name})
+            continue
+        u = unit_of(pid)
+        if u and SAFE_NAME.match(u[1]) and u[1] not in NEVER and not u[1].startswith(("pm2-", "user@", "systemd-")):
+            kind = "systemd" if u[0] == "system" else "systemd-user"
+            known.setdefault(f"{kind}:{u[1]}", {"kind": kind, "name": u[1]})
+    return apps, pm2
+
+
+def service_view(sid, s, apps, pm2):
+    pids = set()
+    if s["kind"] == "pm2":
+        a = next((a for a in pm2 if a["name"] == s["name"]), None)
+        running = bool(a and a["status"] == "online")
+        if a and a["pid"]:
+            pids.add(a["pid"])
+    else:
+        user = ["--user"] if s["kind"] == "systemd-user" else []
+        code, out, _ = run_cmd(["systemctl", *user, "is-active", s["name"]], timeout=10)
+        running = out.strip() == "active"
+    mem = 0
+    for pid, mib in apps.items():
+        if s["kind"] == "pm2":
+            if pids & set(ancestors(pid)):
+                mem += mib
+        elif (unit_of(pid) or ("", ""))[1] == s["name"]:
+            mem += mib
+    label = s["name"][:-8] if s["name"].endswith(".service") else s["name"]
+    return {"id": sid, "kind": s["kind"], "name": s["name"], "label": label, "running": running, "gpu_mib": mem}
+
+
+def services_list():
+    known = read_json(SERVICES, {})
+    before = json.dumps(known, sort_keys=True)
+    apps, pm2 = discover(known)
+    if json.dumps(known, sort_keys=True) != before:
+        write_json(SERVICES, known)
+    return [service_view(sid, s, apps, pm2) for sid, s in sorted(known.items())]
+
+
+def services_safe():
+    try:
+        return services_list()
+    except Exception as e:  # never let this break the status view
+        return [{"id": "", "label": f"could not list GPU programs: {e}", "error": True}]
+
+
+def cmd_services(args):
+    action, sid = args.get("action"), args.get("id")
+    message = ""
+    if action in ("start", "stop"):
+        s = read_json(SERVICES, {}).get(sid)
+        if not s or not SAFE_NAME.match(s["name"]):
+            raise SystemExit("Unknown program. Refresh the list and try again.")
+        if s["kind"] == "pm2":
+            code, out, err = run_cmd(["pm2", action, s["name"]], timeout=60)
+        elif s["kind"] == "systemd-user":
+            code, out, err = run_cmd(["systemctl", "--user", action, s["name"]], timeout=60)
+        else:
+            code, out, err = run_cmd(["sudo", "-n", "systemctl", action, s["name"]], timeout=60)
+            if code != 0 and "password" in err.lower():
+                pw = args.get("sudo_password") or ""
+                if not pw:
+                    raise SystemExit(
+                        f"Stopping or starting {s['name']} needs sudo. Save this PC's password in the app, "
+                        f"or allow it once on the PC with:\n"
+                        f"echo \"$USER ALL=(root) NOPASSWD: /usr/bin/systemctl start {s['name']}, "
+                        f"/usr/bin/systemctl stop {s['name']}\" | sudo tee /etc/sudoers.d/mvi-{s['name'][:-8]}")
+                code, out, err = run_cmd(["sudo", "-S", "-p", "", "systemctl", action, s["name"]], input_text=pw + "\n", timeout=60)
+                if code != 0 and ("incorrect" in err.lower() or "try again" in err.lower()):
+                    raise SystemExit("sudo did not accept the saved password for this PC.")
+        if code != 0:
+            raise SystemExit((err or out).strip().splitlines()[-1] if (err or out).strip() else f"{action} failed")
+        time.sleep(3 if action == "stop" else 1)  # let the GPU memory be released
+        message = f"{action} sent"
+    elif action == "forget":
+        known = read_json(SERVICES, {})
+        known.pop(sid, None)
+        write_json(SERVICES, known)
+    print(json.dumps({"services": services_list(), "message": message}))
+
+
 def tail(path, max_bytes=40000):
     try:
         with open(path, "rb") as f:
@@ -320,7 +487,7 @@ def cmd_status(args):
         "must_be_free": must_be_free(sched, now), "next_change": next_change(sched, now),
         "gpus": gpu_info(), "log_id": log_id,
         "log": tail(os.path.join(job_dir(log_id), "log.txt")) if log_id and log_id.isalnum() else "",
-        "results": results,
+        "results": results, "services": services_safe(),
     }))
 
 
@@ -345,7 +512,7 @@ def cmd_tick(_):
 
 if __name__ == "__main__":
     commands = {"add": cmd_add, "stop": cmd_stop, "clear": cmd_clear, "config": cmd_config,
-                "status": cmd_status, "install-cron": cmd_install_cron, "tick": cmd_tick}
+                "status": cmd_status, "services": cmd_services, "install-cron": cmd_install_cron, "tick": cmd_tick}
     name = sys.argv[1] if len(sys.argv) > 1 else ""
     if name not in commands:
         raise SystemExit("usage: agent.py " + "|".join(commands))

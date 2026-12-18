@@ -94,6 +94,7 @@ function renderQueue() {
     return `${name}  ${(used / 1024).toFixed(1)}/${(total / 1024).toFixed(0)} GB  ${util}%  ${temp}°C`;
   }).join("\n");
   $("gpus").style.whiteSpace = "pre";
+  renderServices();
   const queue = s?.queue || [];
   $("queue").replaceChildren(...(queue.length ? queue.map((j) => {
     let sub = j.message || "";
@@ -118,6 +119,59 @@ function renderQueue() {
     log.textContent = text;
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
+}
+
+// Programs like musicgen (pm2) or whisper (systemd) that hold GPU memory. Stop needs a second click.
+let armed = null; // id of the service whose Stop was clicked once
+const svcBusy = new Set();
+
+function svcSay(text, kind = "") {
+  $("svcMsg").textContent = text;
+  $("svcMsg").className = kind;
+}
+
+function renderServices() {
+  const l = live[sel], list = l.status?.services;
+  if (!list) return $("svcList").replaceChildren(l.error || !l.status ? "Not connected." : "Update the agent to see them.");
+  if (!list.length) return $("svcList").replaceChildren("None found. Programs show up here once they use a GPU.");
+  $("svcList").replaceChildren(...list.map((v) => {
+    if (v.error) return el("div", { className: "sub", textContent: v.label });
+    const key = `${sel}:${v.id}`, busy = svcBusy.has(key);
+    const state = v.running ? (v.gpu_mib ? `running, ${(v.gpu_mib / 1024).toFixed(1)} GB of GPU memory` : "running, not on a GPU now") : "stopped";
+    const btn = el("button", { className: "small", disabled: busy,
+      textContent: busy ? "…" : v.running ? (armed === key ? "Click again to stop" : "Stop") : "Start" });
+    btn.onclick = () => {
+      if (v.running && armed !== key) {
+        armed = key;
+        renderServices();
+        setTimeout(() => { if (armed === key) { armed = null; renderServices(); } }, 4000);
+        return;
+      }
+      armed = null;
+      serviceAction(sel, v, v.running ? "stop" : "start");
+    };
+    return el("div", { className: "svc" },
+      el("div", { className: "what" }, v.label, el("div", { className: "sub", textContent: `${state} · ${v.kind === "pm2" ? "pm2" : "systemd service"}` })),
+      btn);
+  }));
+}
+
+async function serviceAction(i, v, action) {
+  const key = `${i}:${v.id}`;
+  svcBusy.add(key);
+  svcSay(`${action === "stop" ? "Stopping" : "Starting"} ${v.label}…`);
+  renderServices();
+  try {
+    const r = await ok(mvi.services(i, action, v.id));
+    if (live[i].status) live[i].status.services = r.services;
+    const now = r.services.find((x) => x.id === v.id);
+    svcSay(now && now.running === (action === "start") ? `${v.label} ${action === "stop" ? "stopped" : "started"}.` : `${v.label}: ${action} sent, waiting for it…`, "ok");
+  } catch (e) {
+    svcSay(e.message, "err");
+  }
+  svcBusy.delete(key);
+  if (i === sel) renderServices();
+  poll(i);
 }
 
 function schedule() {

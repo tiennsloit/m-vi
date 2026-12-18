@@ -14,12 +14,45 @@ need_env() {
   fi
 }
 
+# NCCL 2.26 (PyTorch 2.7) fails with "operation not supported" on some drivers (e.g. 535).
+# Try it once per driver version; if it fails, sync the GPUs with gloo instead (LoRA grads are small).
+pick_backend() {
+  local drv cache
+  drv=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)
+  cache="$MVI_HOME/nccl-$drv"
+  if [ ! -f "$cache" ]; then
+    if timeout 120 "$PY" -m torch.distributed.run --standalone --nproc_per_node="$1" "$S/nccl_probe.py" >/dev/null 2>&1; then
+      echo nccl > "$cache"
+    else
+      echo gloo > "$cache"
+    fi
+  fi
+  cat "$cache"
+}
+
+# Other programs holding GPU memory make training run out of memory.
+gpu_users() {
+  nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv,noheader 2>/dev/null |
+    while IFS=, read -r uuid pid name mem; do
+      idx=$(nvidia-smi --query-gpu=index,uuid --format=csv,noheader | grep "$uuid" | cut -d, -f1)
+      echo "  GPU $idx: ${name# } (pid$pid) is using$mem"
+    done
+}
+
 train() {
   need_env
   local n
   n=$("$PY" -c 'import torch; print(max(1, torch.cuda.device_count()))')
   rm -f "$MVI_JOB_DIR/paused"
-  echo "using $n process(es)"
+  local others
+  others=$(gpu_users)
+  if [ -n "$others" ]; then
+    echo "Warning: other programs are using GPU memory, so training may run out of memory:"
+    echo "$others"
+  fi
+  export MVI_BACKEND=gloo
+  if [ "$n" -gt 1 ]; then MVI_BACKEND=$(pick_backend "$n"); fi
+  echo "using $n process(es), GPU sync: $MVI_BACKEND"
   "$PY" -m torch.distributed.run --standalone --nproc_per_node="$n" "$S/train.py" "$@"
   if [ -f "$MVI_JOB_DIR/paused" ]; then exit 75; fi
 }
