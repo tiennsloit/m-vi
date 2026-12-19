@@ -95,6 +95,8 @@ handle("agent:add", async (i, steps, startAt) => {
   return remote.agent(c, dataDir(), "add", { steps, start_at: startAt || null });
 });
 handle("agent:stop", (i, id) => remote.agent(conn(index(i)), dataDir(), "stop", { id }));
+handle("agent:pause", (i, id) => remote.agent(conn(index(i)), dataDir(), "pause", { id }));
+handle("agent:resume", (i, id) => remote.agent(conn(index(i)), dataDir(), "resume", { id }));
 handle("agent:clear", (i) => remote.agent(conn(index(i)), dataDir(), "clear"));
 handle("agent:services", (i, action, id) => {
   const k = index(i);

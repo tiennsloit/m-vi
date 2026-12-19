@@ -182,7 +182,7 @@ def settle(state, now):
         elif code == 0:
             item.update(state="done", message="", ended=now)
         elif item["state"] == "pausing" or code == PAUSED_EXIT:
-            item.update(state="paused", message="paused for blocked hours")
+            item.update(state="paused", message="paused by you" if item.get("held") else "paused for blocked hours")
         elif code is None:
             item["crashes"] = item.get("crashes", 0) + 1
             if item["crashes"] >= MAX_CRASHES:
@@ -198,6 +198,15 @@ def settle(state, now):
                     later.update(state="skipped", message=f"{item['step']} did not finish")
 
 
+def resumable(item):
+    return any(s["id"] == item["step"] and s.get("resumable") for s in steps())
+
+
+def save_grace(config):
+    """Seconds a resumable step gets to finish its current training step and save a checkpoint."""
+    return max(5, config["schedule"]["lead_minutes"] - 2) * 60
+
+
 def tick(state, config, now):
     settle(state, now)
     sched = config["schedule"]
@@ -207,11 +216,11 @@ def tick(state, config, now):
     if active:
         item = active[0]
         if busy and item["state"] == "running":
-            resumable = any(s["id"] == item["step"] and s.get("resumable") for s in steps())
-            grace = max(1, sched["lead_minutes"] - 2) * 60 if resumable else 0
+            can_resume = resumable(item)
+            grace = max(1, sched["lead_minutes"] - 2) * 60 if can_resume else 0
             note(item["id"], "blocked hours are near, pausing")
             open(os.path.join(job_dir(item["id"]), "pause"), "w").close()
-            if not resumable:
+            if not can_resume:
                 kill_job(item["id"], signal.SIGTERM)
                 grace = 30
             item.update(state="pausing", kill_at=now + grace, message="saving before blocked hours")
@@ -219,6 +228,8 @@ def tick(state, config, now):
 
     if busy:
         return
+    if any(i.get("held") and i["state"] not in FINISHED for i in state["queue"]):
+        return  # paused by you: nothing starts until you resume it
     seen = set()
     for item in state["queue"]:
         if item["state"] in FINISHED:
@@ -251,7 +262,16 @@ def cmd_stop(args):
         target = next((i for i in state["queue"] if i["id"] == args["id"]), None)
         if not target:
             raise SystemExit("no such job")
-        if target["state"] in ACTIVE:
+        if target["state"] == "stopping":
+            pass
+        elif target["state"] in ACTIVE and resumable(target):
+            # Same as a pause: it finishes the current training step and saves a checkpoint,
+            # so adding the step again later resumes from there.
+            open(os.path.join(job_dir(target["id"]), "pause"), "w").close()
+            kill_at = target.get("kill_at", 0) if target["state"] == "pausing" else now + save_grace(read_json(CONFIG, DEFAULT_CONFIG))
+            target.update(state="stopping", kill_at=kill_at, message="saving a checkpoint, then stopping")
+            note(target["id"], "stop requested, saving a checkpoint first")
+        elif target["state"] in ACTIVE:
             kill_job(target["id"], signal.SIGTERM)
             target.update(state="stopping", kill_at=now + 10, message="stopping")
             note(target["id"], "stop requested")
@@ -260,6 +280,46 @@ def cmd_stop(args):
             for later in state["queue"]:
                 if later["batch"] == target["batch"] and later["state"] in ("queued", "paused"):
                     later.update(state="skipped", message=f"{target['step']} was removed")
+
+
+def cmd_pause(args):
+    """Pause a running training step: it saves a checkpoint and waits until you resume it.
+    Nothing else in the queue starts meanwhile, so the GPUs stay free."""
+    now = time.time()
+    with locked_state() as state:
+        settle(state, now)
+        target = next((i for i in state["queue"] if i["id"] == args["id"]), None)
+        if not target:
+            raise SystemExit("no such job")
+        if not resumable(target):
+            raise SystemExit(f"{target['step']} cannot pause and resume. Stop it instead.")
+        if target["state"] == "running":
+            open(os.path.join(job_dir(target["id"]), "pause"), "w").close()
+            target.update(state="pausing", held=True, kill_at=now + save_grace(read_json(CONFIG, DEFAULT_CONFIG)),
+                          message="saving a checkpoint, then pausing")
+            note(target["id"], "pause requested")
+        elif target["state"] in ("pausing", "paused"):
+            target["held"] = True
+            if target["state"] == "paused":
+                target["message"] = "paused by you"
+        else:
+            raise SystemExit(f"cannot pause a {target['state']} job")
+
+
+def cmd_resume(args):
+    now = time.time()
+    with locked_state() as state:
+        settle(state, now)
+        target = next((i for i in state["queue"] if i["id"] == args["id"]), None)
+        if not target:
+            raise SystemExit("no such job")
+        if not target.get("held"):
+            raise SystemExit("this job is not paused by you")
+        target.pop("held", None)
+        if target["state"] == "paused":
+            target["message"] = "resuming"
+            note(target["id"], "resume requested")
+        tick(state, read_json(CONFIG, DEFAULT_CONFIG), now)
 
 
 def cmd_clear(_):
@@ -482,6 +542,9 @@ def cmd_status(args):
     rdir = os.path.join(HOME, "work", "results")
     for name in sorted(os.listdir(rdir)) if os.path.isdir(rdir) else []:
         results[name] = tail(os.path.join(rdir, name), 60000)
+    can_resume = {s["id"] for s in steps() if s.get("resumable")}
+    for i in queue:
+        i["resumable"] = i["step"] in can_resume
     print(json.dumps({
         "queue": queue, "config": config, "now": now, "blocked": blocked_at(sched, now),
         "must_be_free": must_be_free(sched, now), "next_change": next_change(sched, now),
@@ -511,7 +574,7 @@ def cmd_tick(_):
 
 
 if __name__ == "__main__":
-    commands = {"add": cmd_add, "stop": cmd_stop, "clear": cmd_clear, "config": cmd_config,
+    commands = {"add": cmd_add, "stop": cmd_stop, "pause": cmd_pause, "resume": cmd_resume, "clear": cmd_clear, "config": cmd_config,
                 "status": cmd_status, "services": cmd_services, "install-cron": cmd_install_cron, "tick": cmd_tick}
     name = sys.argv[1] if len(sys.argv) > 1 else ""
     if name not in commands:

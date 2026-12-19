@@ -198,7 +198,7 @@ async function install(c, dataDir) {
   return run(c, dataDir, INSTALLER, JSON.stringify(agentFiles()), 60000);
 }
 
-const COMMANDS = new Set(["add", "stop", "clear", "config", "status", "services"]);
+const COMMANDS = new Set(["add", "stop", "pause", "resume", "clear", "config", "status", "services"]);
 
 async function agent(c, dataDir, command, payload) {
   if (!COMMANDS.has(command)) throw new Error("unknown agent command");

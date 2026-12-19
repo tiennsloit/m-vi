@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld("mvi", {
   services: call("agent:services"),
   add: call("agent:add"),
   stop: call("agent:stop"),
+  pause: call("agent:pause"),
+  resume: call("agent:resume"),
   clear: call("agent:clear"),
   saveSchedule: call("agent:schedule"),
   cloudSave: call("cloud:save"),

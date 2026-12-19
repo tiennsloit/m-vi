@@ -35,6 +35,8 @@ function summary(i) {
   if (!s) return ["", "Connecting…"];
   const active = s.queue.find((j) => ["running", "pausing", "stopping"].includes(j.state));
   if (active) return ["run", `${active.state === "running" ? "Running" : active.state === "pausing" ? "Pausing" : "Stopping"}: ${title(active.step)}`];
+  const held = s.queue.find((j) => j.held && j.state === "paused");
+  if (held) return ["block", `Paused by you: ${title(held.step)}`];
   if (s.must_be_free) return ["block", s.blocked ? "Blocked hours" + (s.next_change ? ` until ${clock(s.next_change)}` : "") : "Blocked hours start soon"];
   return ["free", "Free" + (s.next_change ? ` until ${clock(s.next_change)}` : "")];
 }
@@ -104,8 +106,22 @@ function renderQueue() {
       el("div", { className: "sub", textContent: sub }));
     what.onclick = () => { l.logId = j.id; poll(sel); };
     const row = el("div", { className: "job" + (j.id === s.log_id ? " viewing" : "") }, what);
+    // Pause/Resume only for steps that save checkpoints (the training steps); older agents don't say.
+    if (j.resumable && j.state === "running") {
+      const b = el("button", { className: "small", textContent: "Pause",
+        title: "Finish the current training step, save a checkpoint and wait. Nothing else starts until you resume." });
+      b.onclick = () => act(b, () => ok(mvi.pause(sel, j.id)));
+      row.append(b);
+    }
+    if (j.held && ["paused", "pausing"].includes(j.state)) {
+      const b = el("button", { className: "small", textContent: "Resume", title: "Carry on from the saved checkpoint" });
+      b.onclick = () => act(b, () => ok(mvi.resume(sel, j.id)));
+      row.append(b);
+    }
     if (["queued", "paused", "running", "pausing"].includes(j.state)) {
-      const b = el("button", { className: "small", textContent: ["queued", "paused"].includes(j.state) ? "Remove" : "Stop" });
+      const b = el("button", { className: "small", textContent: ["queued", "paused"].includes(j.state) ? "Remove" : "Stop",
+        title: j.resumable && ["running", "pausing"].includes(j.state)
+          ? "Save a checkpoint, then stop. Add the step again later to carry on from it." : "" });
       b.onclick = () => act(b, () => ok(mvi.stop(sel, j.id)));
       row.append(b);
     }
