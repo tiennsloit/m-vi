@@ -32,6 +32,19 @@ if cuda:
     device = torch.device("cuda", local)
 else:
     device = torch.device("cpu")
+
+
+def on_crash(kind_, err, tb):
+    """Out of GPU memory usually means another program took it: leave a marker so the agent
+    retries later from the last checkpoint instead of failing the step."""
+    if isinstance(err, torch.OutOfMemoryError) and os.environ.get("MVI_JOB_DIR"):
+        open(os.path.join(os.environ["MVI_JOB_DIR"], "gpu_busy"), "w").close()
+        print(f"[rank{rank}] Out of GPU memory on GPU {local}: {str(err).splitlines()[0]}", flush=True)
+        return
+    sys.__excepthook__(kind_, err, tb)
+
+
+sys.excepthook = on_crash
 dist.init_process_group(os.environ.get("MVI_BACKEND", "nccl") if cuda else "gloo")
 main = rank == 0
 

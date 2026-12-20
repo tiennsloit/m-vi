@@ -25,6 +25,9 @@ CRON_MARK = "# m-vi-agent"
 ACTIVE = ("running", "pausing", "stopping")
 FINISHED = ("done", "failed", "cancelled", "skipped")
 PAUSED_EXIT = 75
+GPU_BUSY_EXIT = 76  # training ran out of GPU memory, most likely because another program holds it
+GPU_BUSY_RETRIES = 6
+GPU_BUSY_WAIT = 600
 MAX_CRASHES = 5
 
 DEFAULT_CONFIG = {
@@ -183,6 +186,19 @@ def settle(state, now):
             item.update(state="done", message="", ended=now)
         elif item["state"] == "pausing" or code == PAUSED_EXIT:
             item.update(state="paused", message="paused by you" if item.get("held") else "paused for blocked hours")
+        elif code == GPU_BUSY_EXIT:
+            if now - item.get("started", now) > 1800:
+                item["gpu_busy"] = 0  # it trained for a while, so count afresh
+            item["gpu_busy"] = item.get("gpu_busy", 0) + 1
+            if item["gpu_busy"] > GPU_BUSY_RETRIES:
+                item.update(state="failed", ended=now,
+                            message=f"out of GPU memory {GPU_BUSY_RETRIES + 1} times. Stop the other GPU programs, then add the step again (it resumes from its checkpoint)")
+            else:
+                retry = now + GPU_BUSY_WAIT
+                item.update(state="paused", start_at=retry,
+                            message=f"out of GPU memory (other programs are using it), retry {item['gpu_busy']}/{GPU_BUSY_RETRIES} "
+                                    f"at {time.strftime('%H:%M', time.localtime(retry))}")
+                note(jid, "out of GPU memory, will retry at " + time.strftime("%H:%M", time.localtime(retry)))
         elif code is None:
             item["crashes"] = item.get("crashes", 0) + 1
             if item["crashes"] >= MAX_CRASHES:

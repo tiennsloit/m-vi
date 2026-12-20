@@ -43,7 +43,14 @@ train() {
   need_env
   local n
   n=$("$PY" -c 'import torch; print(max(1, torch.cuda.device_count()))')
-  rm -f "$MVI_JOB_DIR/paused"
+  rm -f "$MVI_JOB_DIR/paused" "$MVI_JOB_DIR/gpu_busy"
+  # Ollama keeps models in GPU memory after use; drop them (it reloads on its next request).
+  local freed
+  freed=$("$PY" "$S/gpu_free.py" || true)
+  if [ -n "$freed" ]; then
+    echo "$freed"
+    sleep 3  # let the driver release the memory
+  fi
   local others
   others=$(gpu_users)
   if [ -n "$others" ]; then
@@ -53,8 +60,11 @@ train() {
   export MVI_BACKEND=gloo
   if [ "$n" -gt 1 ]; then MVI_BACKEND=$(pick_backend "$n"); fi
   echo "using $n process(es), GPU sync: $MVI_BACKEND"
-  "$PY" -m torch.distributed.run --standalone --nproc_per_node="$n" "$S/train.py" "$@"
+  local rc=0
+  "$PY" -m torch.distributed.run --standalone --nproc_per_node="$n" "$S/train.py" "$@" || rc=$?
   if [ -f "$MVI_JOB_DIR/paused" ]; then exit 75; fi
+  if [ -f "$MVI_JOB_DIR/gpu_busy" ]; then exit 76; fi  # out of GPU memory: the agent retries later
+  exit "$rc"
 }
 
 case "$MVI_STEP" in
