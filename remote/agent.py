@@ -72,9 +72,38 @@ def zone(name):
     return ZoneInfo(name)
 
 
+HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+def weekly_windows(config, now):
+    """Concrete windows of the repeating pauses, from yesterday to 8 days ahead, in the PC's
+    time zone. An end at or before the start means the next day (22:00-07:00 runs overnight)."""
+    tz = zone(config["schedule"]["tz"])
+    today = datetime.fromtimestamp(now, tz).date()
+    skip = {k["id"] for k in config.get("skip", [])}
+    out = []
+    for w in config.get("weekly", []):
+        if not w.get("on", True):
+            continue
+        sh, sm = map(int, w["start"].split(":"))
+        eh, em = map(int, w["end"].split(":"))
+        for k in range(-1, 9):
+            day = today + timedelta(days=k)
+            if day.weekday() not in w["days"]:
+                continue
+            start = datetime(day.year, day.month, day.day, sh, sm, tzinfo=tz)
+            end_day = day + timedelta(days=1) if (eh, em) <= (sh, sm) else day
+            end = datetime(end_day.year, end_day.month, end_day.day, eh, em, tzinfo=tz)
+            oid = f"{w['id']}:{day.isoformat()}"
+            if end.timestamp() > now and oid not in skip:
+                out.append({"id": oid, "weekly": w["id"], "start": int(start.timestamp()), "end": int(end.timestamp())})
+    return out
+
+
 def with_pauses(config, now):
-    """The weekly schedule plus the one-off pauses that are not over yet."""
-    return dict(config["schedule"], pauses=[p for p in config.get("pauses", []) if p["end"] > now])
+    """The weekly schedule plus the one-off and repeating pauses that are not over yet."""
+    once = [p for p in config.get("pauses", []) if p["end"] > now]
+    return dict(config["schedule"], pauses=sorted(once + weekly_windows(config, now), key=lambda p: p["start"]))
 
 
 def in_pause(schedule, epoch):
@@ -363,14 +392,47 @@ def hhmm(epoch, schedule):
 
 
 def cmd_pauses(args):
-    """One-off quiet times, e.g. a meeting: {"action": "add", "start": epoch, "end": epoch} or
-    {"action": "remove", "id": ...}. Training starts pausing lead_minutes before `start`, so the
+    """Quiet times, e.g. a meeting. One-off: {"action": "add", "start": epoch, "end": epoch}.
+    Repeating: {"action": "add_weekly", "start": "07:00", "end": "09:00", "days": [0, 1]} (Mon=0),
+    {"action": "update_weekly", "id", "days"/"on"/"start"/"end"}. {"action": "remove", "id"} removes
+    either; with a "weekly-id:date" occurrence id it skips only that day. Training starts pausing lead_minutes before `start`, so the
     GPUs are already quiet then, and carries on at the first tick at or after `end`."""
     now = time.time()
     with locked_state() as state:
         config = read_json(CONFIG, DEFAULT_CONFIG)
         pauses = [p for p in config.get("pauses", []) if p["end"] > now]
-        if args.get("action") == "add":
+        weekly = config.get("weekly", [])
+        skip = [k for k in config.get("skip", []) if k["until"] > now]
+        action = args.get("action")
+        if action in ("add_weekly", "update_weekly"):
+            w = next((x for x in weekly if x["id"] == args.get("id")), None) if action == "update_weekly" else \
+                {"id": uuid.uuid4().hex[:8], "on": True}
+            if w is None:
+                raise SystemExit("That repeating pause no longer exists. Refresh and try again.")
+            for k in ("start", "end"):
+                if k in args or action == "add_weekly":
+                    if not HHMM.match(str(args.get(k, ""))):
+                        raise SystemExit("Times must look like 07:00.")
+                    w[k] = args[k]
+            if w["start"] == w["end"]:
+                raise SystemExit("The pause must end at a different time than it starts.")
+            if "days" in args or action == "add_weekly":
+                days = sorted({int(d) for d in args.get("days") or [] if str(d).isdigit() and 0 <= int(d) <= 6})
+                if not days:
+                    raise SystemExit("Pick at least one day.")
+                w["days"] = days
+            if "on" in args:
+                w["on"] = bool(args["on"])
+            if action == "add_weekly":
+                weekly.append(w)
+        elif action == "remove" and ":" in str(args.get("id")):
+            # one occurrence of a repeating pause ("End now" or "Skip"): the rest of the week stays
+            occ = next((p for p in weekly_windows(config, now) if p["id"] == args["id"]), None)
+            if occ:
+                skip.append({"id": occ["id"], "until": occ["end"]})
+        elif action == "remove" and any(x["id"] == args.get("id") for x in weekly):
+            weekly = [x for x in weekly if x["id"] != args["id"]]
+        elif action == "add":
             try:
                 start, end = int(args["start"]), int(args["end"])
             except (KeyError, TypeError, ValueError):
@@ -382,11 +444,11 @@ def cmd_pauses(args):
                 raise SystemExit("A scheduled pause can be at most 14 days long.")
             pauses.append({"id": uuid.uuid4().hex[:8], "start": start, "end": end})
             pauses.sort(key=lambda p: p["start"])
-        elif args.get("action") == "remove":
+        elif action == "remove":
             pauses = [p for p in pauses if p["id"] != args.get("id")]
         else:
             raise SystemExit("unknown action")
-        config["pauses"] = pauses
+        config.update(pauses=pauses, weekly=weekly, skip=skip)
         write_json(CONFIG, config)
         tick(state, config, now)
 
@@ -603,7 +665,9 @@ def cmd_status(args):
         queue = state["queue"]
     config = read_json(CONFIG, DEFAULT_CONFIG)
     sched = with_pauses(config, now)
-    config["pauses"] = sched["pauses"]
+    config["upcoming"] = sched["pauses"]  # one-off and repeating, as concrete windows
+    config["pauses"] = [p for p in config.get("pauses", []) if p["end"] > now]
+    config.setdefault("weekly", [])
     log_id = args.get("log")
     if not log_id:
         started = [i for i in queue if i.get("started")]

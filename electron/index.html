@@ -72,6 +72,11 @@
   #pausePreview { font-size: 12px; line-height: 1.5; margin-top: 8px; color: #c9d1dc; }
   #pausePreview .warn { color: #ff9b9b; }
   #pauses .ptz { white-space: nowrap; }
+  #pauses input[type=time] { width: 110px; }
+  button.day { padding: 3px 0; width: 38px; font-size: 11.5px; margin-right: 3px; }
+  button.day.on { background: #2f6df6; border-color: #2f6df6; font-weight: 600; }
+  #pauseList .days { margin-top: 4px; }
+  #pauseList .svc.off .what { opacity: .5; }
   #pauseMsg { font-size: 11.5px; white-space: pre-wrap; line-height: 1.4; }
   #pauseMsg.err { color: #ff9b9b; } #pauseMsg.ok { color: #7be0a0; }
   #pauseList .svc { display: flex; gap: 8px; align-items: center; padding: 4px 0; color: #e6e6e6; }
@@ -161,11 +166,15 @@
         <div id="pauses">
           <div class="bar" style="margin:0"><b style="flex:1">Scheduled pauses</b><button class="small" id="pauseNewBtn">🕒 Schedule a pause</button></div>
           <div id="pauseForm" hidden>
+            <div class="prow"><span class="muted">Repeat</span><span id="pDays"></span>
+              <button class="small" id="pWeekdays">Weekdays</button><button class="small" id="pEveryDay">Every day</button></div>
             <div class="prow"><span class="muted">Quiet from</span>
+              <input type="time" id="pStartTime" value="07:00" hidden />
               <select id="pStartMode"><option value="at">a time</option><option value="in">in N hours</option></select>
               <input type="datetime-local" id="pStartAt" /><input type="number" id="pStartIn" min="0" step="0.25" value="1" hidden />
               <span class="muted" id="pStartUnit" hidden>hours from now</span><span class="muted ptz"></span></div>
             <div class="prow"><span class="muted">Resume at</span>
+              <input type="time" id="pEndTime" value="09:00" hidden />
               <select id="pEndMode"><option value="at">a time</option><option value="after">after N hours</option></select>
               <input type="datetime-local" id="pEndAt" /><input type="number" id="pEndIn" min="0.25" step="0.25" value="2" hidden />
               <span class="muted" id="pEndUnit" hidden>hours of quiet</span><span class="muted ptz"></span></div>

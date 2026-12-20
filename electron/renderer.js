@@ -238,7 +238,7 @@ const tzDay = (epoch, tz) => new Date(epoch * 1000).toLocaleDateString("en-GB", 
 function activePause(s) {
   if (!s) return null;
   const lead = (s.config.schedule.lead_minutes ?? 10) * 60;
-  return (s.config.pauses || []).find((p) => p.start - lead <= s.now && s.now < p.end) || null;
+  return (s.config.upcoming || s.config.pauses || []).find((p) => p.start - lead <= s.now && s.now < p.end) || null;
 }
 
 function pauseSay(text, kind = "") {
@@ -249,10 +249,10 @@ function pauseSay(text, kind = "") {
 function renderPauses() {
   const s = live[sel].status, tz = pcTz();
   if (!s) return $("pauseList").replaceChildren("Not connected.");
-  const list = s.config.pauses;
+  const list = s.config.pauses, weekly = s.config.weekly || [];
   if (!list) return $("pauseList").replaceChildren("Update the agent to schedule pauses.");
-  if (!list.length) return $("pauseList").replaceChildren("None. Training only stops for the blocked hours in Schedule.");
-  $("pauseList").replaceChildren(...list.map((p) => {
+  if (!list.length && !weekly.length) return $("pauseList").replaceChildren("None. Training only stops for the blocked hours in Schedule.");
+  $("pauseList").replaceChildren(...weekly.map((w) => weeklyRow(s, w, tz)), ...list.map((p) => {
     const sameDay = tzDay(p.start, tz) === tzDay(p.end, tz);
     const when = `${tzDay(p.start, tz)} ${tzClock(p.start, tz)} – ${sameDay ? "" : tzDay(p.end, tz) + " "}${tzClock(p.end, tz)} ${tzName(p.start, tz)}`;
     const on = p.start <= s.now;
@@ -264,7 +264,57 @@ function renderPauses() {
   }));
 }
 
+const repeatDays = new Set();
+const dayList = (days) => days.length === 7 ? "Every day" : days.join(",") === "0,1,2,3,4" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ");
+
+// A repeating pause, like an alarm in Apple's Clock: its own day buttons (click to add or remove a day) and an on/off switch.
+function weeklyRow(s, w, tz) {
+  const send = (b, extra) => act(b, async () => { await ok(mvi.pauses(sel, { action: "update_weekly", id: w.id, ...extra })); pauseSay(""); });
+  const days = el("div", { className: "days" }, ...DAYS.map((name, d) => {
+    const b = el("button", { className: "day" + (w.days.includes(d) ? " on" : ""), textContent: name.slice(0, 3) });
+    b.onclick = () => {
+      const next = w.days.includes(d) ? w.days.filter((x) => x !== d) : [...w.days, d].sort();
+      if (!next.length) return pauseSay("Keep at least one day, or press Remove.", "err");
+      send(b, { days: next });
+    };
+    return b;
+  }));
+  const occ = (s.config.upcoming || []).filter((p) => p.weekly === w.id);
+  const lead = leadMin() * 60, cur = occ.find((p) => p.start - lead <= s.now), next = occ.find((p) => p.start - lead > s.now);
+  const overnight = w.end <= w.start ? " (ends next day)" : "";
+  const sub = !w.on ? "off" : cur ? `quiet now, carries on at ${tzClock(cur.end, tz)}`
+    : next ? `next: ${tzDay(next.start, tz)} ${tzClock(next.start, tz)} (saves from ${tzClock(next.start - lead, tz)})` : "";
+  const toggle = el("button", { className: "small", textContent: w.on ? "On" : "Off", title: w.on ? "Turn it off for now (keeps it)" : "Turn it on again" });
+  toggle.onclick = () => send(toggle, { on: !w.on });
+  const row = el("div", { className: "svc" + (w.on ? "" : " off") },
+    el("div", { className: "what" }, `${dayList(w.days)} ${w.start} – ${w.end}${overnight} ${tzName(s.now, tz)}`,
+      el("div", { className: "sub", textContent: sub }), days), toggle);
+  const one = cur || next;
+  if (w.on && one) {
+    const b = el("button", { className: "small", textContent: cur ? "End now" : "Skip next",
+      title: cur ? "End today's pause; the other days stay" : `Skip ${tzDay(one.start, tz)} only` });
+    b.onclick = () => act(b, async () => { await ok(mvi.pauses(sel, { action: "remove", id: one.id })); pauseSay(""); });
+    row.append(b);
+  }
+  const rm = el("button", { className: "small", textContent: "Remove" });
+  rm.onclick = () => act(rm, async () => { await ok(mvi.pauses(sel, { action: "remove", id: w.id })); pauseSay(""); });
+  row.append(rm);
+  return row;
+}
+
+function renderDayPicker() {
+  $("pDays").replaceChildren(...DAYS.map((name, d) => {
+    const b = el("button", { className: "day" + (repeatDays.has(d) ? " on" : ""), textContent: name.slice(0, 3) });
+    b.onclick = () => { repeatDays.has(d) ? repeatDays.delete(d) : repeatDays.add(d); renderDayPicker(); previewPause(); };
+    return b;
+  }));
+}
+$("pWeekdays").onclick = () => { repeatDays.clear(); [0, 1, 2, 3, 4].forEach((d) => repeatDays.add(d)); renderDayPicker(); previewPause(); };
+$("pEveryDay").onclick = () => { repeatDays.clear(); [0, 1, 2, 3, 4, 5, 6].forEach((d) => repeatDays.add(d)); renderDayPicker(); previewPause(); };
+
 function openPauseForm() {
+  repeatDays.clear();
+  renderDayPicker();
   const tz = pcTz(), now = Math.floor(Date.now() / 1000);
   const nextHour = Math.ceil((now + 60) / 3600) * 3600;
   $("pStartAt").value = epochToWall(nextHour, tz);
@@ -301,6 +351,24 @@ function readPause() {
 }
 
 function previewPause() {
+  const rep = repeatDays.size > 0;
+  for (const id of ["pStartTime", "pEndTime"]) $(id).hidden = !rep;
+  for (const id of ["pStartMode", "pEndMode"]) $(id).hidden = rep;
+  if (rep) {
+    for (const id of ["pStartAt", "pStartIn", "pStartUnit", "pEndAt", "pEndIn", "pEndUnit"]) $(id).hidden = true;
+    const tz = pcTz(), now = Math.floor(Date.now() / 1000), z = tzName(now, tz);
+    document.querySelectorAll("#pauseForm .ptz").forEach((n) => (n.textContent = z));
+    const a = $("pStartTime").value, b = $("pEndTime").value, lead = leadMin();
+    if (!a || !b || a === b) return $("pausePreview").replaceChildren(el("span", { className: "warn", textContent: "Pick two different times." }));
+    const [h, m] = a.split(":").map(Number), save = new Date(Date.UTC(2000, 0, 1, h, m - lead)).toISOString().slice(11, 16);
+    const days = [...repeatDays].sort();
+    $("pausePreview").replaceChildren(...[
+      `${dayList(days)}, ${a} → ${b}${b <= a ? " the next day" : ""} ${z}, every week.`,
+      `Each time, training finishes its step and saves from ${save} (${lead} min early), so the GPUs are quiet by ${a}, and carries on from the checkpoint at ${b} by itself.`,
+      `Change the days later with the day buttons in the list, or turn it off without deleting it.`,
+    ].map((t) => el("div", { textContent: t })));
+    return;
+  }
   for (const [mode, at, n, unit, v] of [["pStartMode", "pStartAt", "pStartIn", "pStartUnit", "in"], ["pEndMode", "pEndAt", "pEndIn", "pEndUnit", "after"]]) {
     const rel = $(mode).value === v;
     $(at).hidden = rel; $(n).hidden = !rel; $(unit).hidden = !rel;
@@ -324,8 +392,17 @@ function previewPause() {
 
 $("pauseNewBtn").onclick = openPauseForm;
 $("pauseCancelBtn").onclick = () => { $("pauseForm").hidden = true; };
-for (const id of ["pStartMode", "pStartAt", "pStartIn", "pEndMode", "pEndAt", "pEndIn"]) $(id).oninput = previewPause;
+for (const id of ["pStartMode", "pStartAt", "pStartIn", "pEndMode", "pEndAt", "pEndIn", "pStartTime", "pEndTime"]) $(id).oninput = previewPause;
 $("pauseSaveBtn").onclick = () => {
+  if (repeatDays.size) {
+    const a = $("pStartTime").value, b = $("pEndTime").value, days = [...repeatDays].sort(), i = sel, z = tzName(Math.floor(Date.now() / 1000), pcTz());
+    if (!a || !b || a === b) return pauseSay("Pick two different times.", "err");
+    return act($("pauseSaveBtn"), async () => {
+      await ok(mvi.pauses(i, { action: "add_weekly", start: a, end: b, days }));
+      $("pauseForm").hidden = true;
+      pauseSay(`Saved on ${pcs[i].name}: ${dayList(days)} ${a}–${b} ${z}.`, "ok");
+    });
+  }
   const r = readPause();
   if (r.error) return pauseSay(r.error, "err");
   const tz = pcTz(), i = sel;

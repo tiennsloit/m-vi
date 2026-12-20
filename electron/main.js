@@ -99,9 +99,15 @@ handle("agent:pause", (i, id) => remote.agent(conn(index(i)), dataDir(), "pause"
 handle("agent:resume", (i, id) => remote.agent(conn(index(i)), dataDir(), "resume", { id }));
 handle("agent:pauses", (i, args) => {
   const a = args || {};
-  if (!["add", "remove"].includes(a.action)) throw new Error("unknown action");
-  return remote.agent(conn(index(i)), dataDir(), "pauses",
-    { action: a.action, start: Number(a.start) || 0, end: Number(a.end) || 0, id: String(a.id || "") });
+  if (!["add", "remove", "add_weekly", "update_weekly"].includes(a.action)) throw new Error("unknown action");
+  const out = { action: a.action, id: String(a.id || "") };
+  if (a.action === "add") Object.assign(out, { start: Number(a.start) || 0, end: Number(a.end) || 0 });
+  if (a.action.endsWith("weekly")) {  // "07:00"-style times, Mon=0 days; the agent checks them again
+    for (const k of ["start", "end"]) if (k in a) out[k] = String(a[k]);
+    if ("days" in a) out.days = (Array.isArray(a.days) ? a.days : []).map(Number).filter((d) => d >= 0 && d <= 6);
+    if ("on" in a) out.on = !!a.on;
+  }
+  return remote.agent(conn(index(i)), dataDir(), "pauses", out);
 });
 handle("agent:clear", (i) => remote.agent(conn(index(i)), dataDir(), "clear"));
 handle("agent:services", (i, action, id) => {
