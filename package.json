@@ -1,7 +1,7 @@
 {
   "name": "m-vi-deploy",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Run and schedule the Vietnamese fine-tuning steps on your own GPU PCs over SSH (macOS Apple Silicon).",
   "author": "m-vi",
   "main": "electron/main.js",
