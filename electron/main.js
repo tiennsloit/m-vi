@@ -97,6 +97,12 @@ handle("agent:add", async (i, steps, startAt) => {
 handle("agent:stop", (i, id) => remote.agent(conn(index(i)), dataDir(), "stop", { id }));
 handle("agent:pause", (i, id) => remote.agent(conn(index(i)), dataDir(), "pause", { id }));
 handle("agent:resume", (i, id) => remote.agent(conn(index(i)), dataDir(), "resume", { id }));
+handle("agent:pauses", (i, args) => {
+  const a = args || {};
+  if (!["add", "remove"].includes(a.action)) throw new Error("unknown action");
+  return remote.agent(conn(index(i)), dataDir(), "pauses",
+    { action: a.action, start: Number(a.start) || 0, end: Number(a.end) || 0, id: String(a.id || "") });
+});
 handle("agent:clear", (i) => remote.agent(conn(index(i)), dataDir(), "clear"));
 handle("agent:services", (i, action, id) => {
   const k = index(i);

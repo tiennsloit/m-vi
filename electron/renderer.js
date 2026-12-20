@@ -37,6 +37,8 @@ function summary(i) {
   if (active) return ["run", `${active.state === "running" ? "Running" : active.state === "pausing" ? "Pausing" : "Stopping"}: ${title(active.step)}`];
   const held = s.queue.find((j) => j.held && j.state === "paused");
   if (held) return ["block", `Paused by you: ${title(held.step)}`];
+  const quiet = activePause(s);
+  if (quiet) return ["block", (quiet.start <= s.now ? "Scheduled pause" : "Scheduled pause soon") + ` until ${tzClock(quiet.end, pcTz())}`];
   if (s.must_be_free) return ["block", s.blocked ? "Blocked hours" + (s.next_change ? ` until ${clock(s.next_change)}` : "") : "Blocked hours start soon"];
   return ["free", "Free" + (s.next_change ? ` until ${clock(s.next_change)}` : "")];
 }
@@ -97,9 +99,12 @@ function renderQueue() {
   }).join("\n");
   $("gpus").style.whiteSpace = "pre";
   renderServices();
+  renderPauses();
   const queue = s?.queue || [];
   $("queue").replaceChildren(...(queue.length ? queue.map((j) => {
     let sub = j.message || "";
+    const quiet = activePause(s);
+    if (j.state === "paused" && !j.held && quiet) sub = `paused for your scheduled pause, carries on at ${tzClock(quiet.end, pcTz())}`;
     if (j.state === "queued") sub = j.start_at && j.start_at > s.now ? "starts " + clock(j.start_at) : s.must_be_free ? "waiting for free hours" : "waiting its turn";
     const what = el("div", { className: "what", title: "Show this job's log" },
       title(j.step), el("span", { className: "badge " + j.state, textContent: j.state }),
@@ -111,6 +116,11 @@ function renderQueue() {
       const b = el("button", { className: "small", textContent: "Pause",
         title: "Finish the current training step, save a checkpoint and wait. Nothing else starts until you resume." });
       b.onclick = () => act(b, () => ok(mvi.pause(sel, j.id)));
+      row.append(b);
+    }
+    if (j.resumable && ["running", "queued", "paused"].includes(j.state)) {
+      const b = el("button", { className: "small", textContent: "🕒", title: "Schedule a pause (for a meeting, say) and carry on afterwards" });
+      b.onclick = () => openPauseForm();
       row.append(b);
     }
     if (j.held && ["paused", "pausing"].includes(j.state)) {
@@ -189,6 +199,142 @@ async function serviceAction(i, v, action) {
   if (i === sel) renderServices();
   poll(i);
 }
+
+// ---- Scheduled pauses: one-off quiet times, e.g. 07:00–09:00 for a meeting ----
+// Times are typed and shown in the PC's schedule time zone (not this computer's), so "07:00" means 07:00 there.
+const pcTz = (i = sel) => live[i].status?.config.schedule.tz || "Asia/Ho_Chi_Minh";
+const leadMin = (i = sel) => live[i].status?.config.schedule.lead_minutes ?? 10;
+
+function wallParts(epochMs, tz) {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const o = Object.fromEntries(f.formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]));
+  return o;
+}
+function offsetMs(epochMs, tz) {
+  const o = wallParts(epochMs, tz);
+  return Date.UTC(+o.year, o.month - 1, +o.day, +o.hour, +o.minute, +o.second) - Math.floor(epochMs / 1000) * 1000;
+}
+// "2026-12-21T07:00" read as a wall-clock time in `tz` -> epoch seconds
+function wallToEpoch(text, tz) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(text || "");
+  if (!m) return null;
+  const naive = Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]);
+  let e = naive - offsetMs(naive, tz);
+  e = naive - offsetMs(e, tz);  // right across a DST change too
+  return Math.round(e / 1000);
+}
+function epochToWall(epoch, tz) {
+  const o = wallParts(epoch * 1000, tz);
+  return `${o.year}-${o.month}-${o.day}T${o.hour}:${o.minute}`;
+}
+function tzName(epoch, tz) {
+  const off = Math.round(offsetMs(epoch * 1000, tz) / 60000), h = Math.trunc(Math.abs(off) / 60), m = Math.abs(off) % 60;
+  return `UTC${off < 0 ? "−" : "+"}${h}${m ? ":" + String(m).padStart(2, "0") : ""}`;
+}
+const tzClock = (epoch, tz) => new Date(epoch * 1000).toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" });
+const tzDay = (epoch, tz) => new Date(epoch * 1000).toLocaleDateString("en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short" });
+
+function activePause(s) {
+  if (!s) return null;
+  const lead = (s.config.schedule.lead_minutes ?? 10) * 60;
+  return (s.config.pauses || []).find((p) => p.start - lead <= s.now && s.now < p.end) || null;
+}
+
+function pauseSay(text, kind = "") {
+  $("pauseMsg").textContent = text;
+  $("pauseMsg").className = kind;
+}
+
+function renderPauses() {
+  const s = live[sel].status, tz = pcTz();
+  if (!s) return $("pauseList").replaceChildren("Not connected.");
+  const list = s.config.pauses;
+  if (!list) return $("pauseList").replaceChildren("Update the agent to schedule pauses.");
+  if (!list.length) return $("pauseList").replaceChildren("None. Training only stops for the blocked hours in Schedule.");
+  $("pauseList").replaceChildren(...list.map((p) => {
+    const sameDay = tzDay(p.start, tz) === tzDay(p.end, tz);
+    const when = `${tzDay(p.start, tz)} ${tzClock(p.start, tz)} – ${sameDay ? "" : tzDay(p.end, tz) + " "}${tzClock(p.end, tz)} ${tzName(p.start, tz)}`;
+    const on = p.start <= s.now;
+    const sub = on ? `quiet now, carries on at ${tzClock(p.end, tz)}`
+      : `starts saving at ${tzClock(p.start - leadMin() * 60, tz)}, carries on at ${tzClock(p.end, tz)}`;
+    const b = el("button", { className: "small", textContent: on ? "End now" : "Remove" });
+    b.onclick = () => act(b, async () => { await ok(mvi.pauses(sel, { action: "remove", id: p.id })); pauseSay(""); });
+    return el("div", { className: "svc" }, el("div", { className: "what" }, when, el("div", { className: "sub", textContent: sub })), b);
+  }));
+}
+
+function openPauseForm() {
+  const tz = pcTz(), now = Math.floor(Date.now() / 1000);
+  const nextHour = Math.ceil((now + 60) / 3600) * 3600;
+  $("pStartAt").value = epochToWall(nextHour, tz);
+  $("pEndAt").value = epochToWall(nextHour + 2 * 3600, tz);
+  $("pauseForm").hidden = false;
+  pauseSay("");
+  previewPause();
+  $("pauses").scrollIntoView({ block: "nearest" });
+}
+
+// -> {start, end} in epoch seconds, or {error}
+function readPause() {
+  const tz = pcTz(), now = Math.floor(Date.now() / 1000);
+  let start, end;
+  if ($("pStartMode").value === "in") {
+    const h = Number($("pStartIn").value);
+    if (!(h >= 0)) return { error: "Enter how many hours from now." };
+    start = Math.round((now + h * 3600) / 60) * 60;
+  } else {
+    start = wallToEpoch($("pStartAt").value, tz);
+    if (start == null) return { error: "Pick the date and time the PC must be quiet from." };
+  }
+  if ($("pEndMode").value === "after") {
+    const h = Number($("pEndIn").value);
+    if (!(h > 0)) return { error: "Enter how many hours the pause lasts." };
+    end = Math.max(start, now) + Math.round(h * 3600);
+  } else {
+    end = wallToEpoch($("pEndAt").value, tz);
+    if (end == null) return { error: "Pick the date and time training may carry on." };
+  }
+  if (end <= Math.max(start, now)) return { error: "The resume time must be after the start, and in the future." };
+  if (end - start > 14 * 86400) return { error: "A scheduled pause can be at most 14 days long." };
+  return { start, end, now };
+}
+
+function previewPause() {
+  for (const [mode, at, n, unit, v] of [["pStartMode", "pStartAt", "pStartIn", "pStartUnit", "in"], ["pEndMode", "pEndAt", "pEndIn", "pEndUnit", "after"]]) {
+    const rel = $(mode).value === v;
+    $(at).hidden = rel; $(n).hidden = !rel; $(unit).hidden = !rel;
+  }
+  const r = readPause(), tz = pcTz(), lead = leadMin();
+  for (const [n, rel] of [[0, $("pStartMode").value === "in"], [1, $("pEndMode").value === "after"]])
+    Object.assign(document.querySelectorAll("#pauseForm .ptz")[n], { textContent: rel ? "" : tzName(Math.floor(Date.now() / 1000), tz),
+      title: `Times are the PC's time (${tz}), not this computer's` });
+  if (r.error) return $("pausePreview").replaceChildren(el("span", { className: "warn", textContent: r.error }));
+  const z = tzName(r.start, tz), save = r.start - lead * 60, d = (e) => `${tzDay(e, tz)} ${tzClock(e, tz)}`;
+  const lines = [];
+  if (r.start <= r.now) lines.push(`Pauses now: training saves its progress within about 2 minutes.`);
+  else if (save <= r.now) lines.push(`Starts in under ${lead} min, so training saves its progress now and is quiet by ${tzClock(r.start, tz)} (${z}).`);
+  else lines.push(`At ${d(save)} (${lead} min early) training finishes its current step and saves, so the GPUs are quiet by ${tzClock(r.start, tz)}.`);
+  lines.push(`Quiet: ${d(Math.max(r.start, r.now))} → ${d(r.end)} ${z}. Nothing else starts meanwhile.`);
+  lines.push(`At ${tzClock(r.end, tz)} it carries on from the checkpoint by itself (training again within about 2 minutes).`);
+  const running = (live[sel].status?.queue || []).find((j) => j.state === "running");
+  if (running && !running.resumable) lines.push(`⚠ ${title(running.step)} cannot pause; if still running then, it is stopped.`);
+  $("pausePreview").replaceChildren(...lines.map((t) => el("div", { className: t.startsWith("⚠") ? "warn" : "", textContent: t })));
+}
+
+$("pauseNewBtn").onclick = openPauseForm;
+$("pauseCancelBtn").onclick = () => { $("pauseForm").hidden = true; };
+for (const id of ["pStartMode", "pStartAt", "pStartIn", "pEndMode", "pEndAt", "pEndIn"]) $(id).oninput = previewPause;
+$("pauseSaveBtn").onclick = () => {
+  const r = readPause();
+  if (r.error) return pauseSay(r.error, "err");
+  const tz = pcTz(), i = sel;
+  act($("pauseSaveBtn"), async () => {
+    await ok(mvi.pauses(i, { action: "add", start: r.start, end: r.end }));
+    $("pauseForm").hidden = true;
+    pauseSay(`Saved on ${pcs[i].name}: quiet ${tzClock(r.start, tz)}–${tzClock(r.end, tz)} ${tzName(r.start, tz)}.`, "ok");
+  });
+};
 
 function schedule() {
   const l = live[sel];

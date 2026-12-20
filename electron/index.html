@@ -65,6 +65,17 @@
   #svcMsg { font-size: 11.5px; white-space: pre-wrap; line-height: 1.4; }
   #svcMsg.err { color: #ff9b9b; } #svcMsg.ok { color: #7be0a0; }
   .muted { color: #7c8596; }
+  #pauses { border: 1px solid #262a33; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: #12151b; }
+  #pauses .prow { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  #pauses .prow > .muted:first-child { width: 72px; flex: none; }
+  #pauses .prow select { width: auto; } #pauses .prow input[type=number] { width: 80px; } #pauses .prow input[type=datetime-local] { width: 200px; }
+  #pausePreview { font-size: 12px; line-height: 1.5; margin-top: 8px; color: #c9d1dc; }
+  #pausePreview .warn { color: #ff9b9b; }
+  #pauses .ptz { white-space: nowrap; }
+  #pauseMsg { font-size: 11.5px; white-space: pre-wrap; line-height: 1.4; }
+  #pauseMsg.err { color: #ff9b9b; } #pauseMsg.ok { color: #7be0a0; }
+  #pauseList .svc { display: flex; gap: 8px; align-items: center; padding: 4px 0; color: #e6e6e6; }
+  #pauseList .svc .what { flex: 1; min-width: 0; } #pauseList .sub { font-size: 11px; color: #7c8596; }
   .when { border: 1px solid #262a33; border-radius: 8px; padding: 12px; background: #12151b; margin-bottom: 8px; }
   .when b { display: block; margin-bottom: 10px; }
   #grid { display: grid; grid-template-columns: 38px repeat(48, 1fr); gap: 2px; user-select: none; }
@@ -147,6 +158,23 @@
       <div class="right">
         <div id="gpus"></div>
         <div id="services"><b>Other programs on the GPUs</b><div id="svcList" class="muted">Not connected.</div><div id="svcMsg"></div></div>
+        <div id="pauses">
+          <div class="bar" style="margin:0"><b style="flex:1">Scheduled pauses</b><button class="small" id="pauseNewBtn">🕒 Schedule a pause</button></div>
+          <div id="pauseForm" hidden>
+            <div class="prow"><span class="muted">Quiet from</span>
+              <select id="pStartMode"><option value="at">a time</option><option value="in">in N hours</option></select>
+              <input type="datetime-local" id="pStartAt" /><input type="number" id="pStartIn" min="0" step="0.25" value="1" hidden />
+              <span class="muted" id="pStartUnit" hidden>hours from now</span><span class="muted ptz"></span></div>
+            <div class="prow"><span class="muted">Resume at</span>
+              <select id="pEndMode"><option value="at">a time</option><option value="after">after N hours</option></select>
+              <input type="datetime-local" id="pEndAt" /><input type="number" id="pEndIn" min="0.25" step="0.25" value="2" hidden />
+              <span class="muted" id="pEndUnit" hidden>hours of quiet</span><span class="muted ptz"></span></div>
+            <div id="pausePreview"></div>
+            <div class="acts"><button class="small primary" id="pauseSaveBtn">Save pause</button><button class="small" id="pauseCancelBtn">Cancel</button></div>
+          </div>
+          <div id="pauseList" class="muted"></div>
+          <div id="pauseMsg"></div>
+        </div>
         <div class="bar" style="margin:0"><b style="flex:1">Queue</b><button class="small" id="clearBtn">Clear finished</button></div>
         <div id="queue"></div>
         <pre id="log"></pre>

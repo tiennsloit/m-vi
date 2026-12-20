@@ -72,13 +72,32 @@ def zone(name):
     return ZoneInfo(name)
 
 
+def with_pauses(config, now):
+    """The weekly schedule plus the one-off pauses that are not over yet."""
+    return dict(config["schedule"], pauses=[p for p in config.get("pauses", []) if p["end"] > now])
+
+
+def in_pause(schedule, epoch):
+    return next((p for p in schedule.get("pauses", []) if p["start"] <= epoch < p["end"]), None)
+
+
 def blocked_at(schedule, epoch):
+    if in_pause(schedule, epoch):
+        return True
     t = datetime.fromtimestamp(epoch, zone(schedule["tz"]))
     return schedule["blocked"][t.weekday()][t.hour * 2 + t.minute // 30] == "1"
 
 
+def pause_near(schedule, now):
+    """The one-off pause that is on now or starts within lead_minutes, or None."""
+    lead = schedule["lead_minutes"] * 60
+    return next((p for p in schedule.get("pauses", []) if p["start"] - lead <= now < p["end"]), None)
+
+
 def must_be_free(schedule, now):
     """True if `now` or any moment in the next lead_minutes is blocked."""
+    if pause_near(schedule, now):
+        return True
     end = now + schedule["lead_minutes"] * 60
     t = now
     while t < end:
@@ -91,12 +110,10 @@ def must_be_free(schedule, now):
 def next_change(schedule, now):
     """Epoch of the next blocked<->free boundary, or None if it never changes."""
     cur = blocked_at(schedule, now)
-    t = (int(now) // 1800 + 1) * 1800
-    for _ in range(48 * 8):
-        if blocked_at(schedule, t) != cur:
-            return t
-        t += 1800
-    return None
+    first = (int(now) // 1800 + 1) * 1800
+    times = {first + k * 1800 for k in range(48 * 8)}
+    times |= {t for p in schedule.get("pauses", []) for t in (p["start"], p["end"]) if t > now}
+    return next((t for t in sorted(times) if blocked_at(schedule, t) != cur), None)
 
 
 def boot_id():
@@ -225,7 +242,7 @@ def save_grace(config):
 
 def tick(state, config, now):
     settle(state, now)
-    sched = config["schedule"]
+    sched = with_pauses(config, now)
     busy = must_be_free(sched, now)
     active = [i for i in state["queue"] if i["state"] in ACTIVE]
 
@@ -234,12 +251,15 @@ def tick(state, config, now):
         if busy and item["state"] == "running":
             can_resume = resumable(item)
             grace = max(1, sched["lead_minutes"] - 2) * 60 if can_resume else 0
-            note(item["id"], "blocked hours are near, pausing")
+            p = pause_near(sched, now)
+            note(item["id"], f"scheduled pause {hhmm(p['start'], sched)}-{hhmm(p['end'], sched)} is near, pausing"
+                 if p else "blocked hours are near, pausing")
             open(os.path.join(job_dir(item["id"]), "pause"), "w").close()
             if not can_resume:
                 kill_job(item["id"], signal.SIGTERM)
                 grace = 30
-            item.update(state="pausing", kill_at=now + grace, message="saving before blocked hours")
+            item.update(state="pausing", kill_at=now + grace,
+                        message=f"saving before the scheduled pause at {hhmm(p['start'], sched)}" if p else "saving before blocked hours")
         return
 
     if busy:
@@ -336,6 +356,39 @@ def cmd_resume(args):
             target["message"] = "resuming"
             note(target["id"], "resume requested")
         tick(state, read_json(CONFIG, DEFAULT_CONFIG), now)
+
+
+def hhmm(epoch, schedule):
+    return datetime.fromtimestamp(epoch, zone(schedule["tz"])).strftime("%H:%M")
+
+
+def cmd_pauses(args):
+    """One-off quiet times, e.g. a meeting: {"action": "add", "start": epoch, "end": epoch} or
+    {"action": "remove", "id": ...}. Training starts pausing lead_minutes before `start`, so the
+    GPUs are already quiet then, and carries on at the first tick at or after `end`."""
+    now = time.time()
+    with locked_state() as state:
+        config = read_json(CONFIG, DEFAULT_CONFIG)
+        pauses = [p for p in config.get("pauses", []) if p["end"] > now]
+        if args.get("action") == "add":
+            try:
+                start, end = int(args["start"]), int(args["end"])
+            except (KeyError, TypeError, ValueError):
+                raise SystemExit("start and end must be times")
+            start = max(start, int(now))  # "from now"
+            if end <= start:
+                raise SystemExit("The pause must end after it starts, and in the future.")
+            if end - start > 14 * 86400:
+                raise SystemExit("A scheduled pause can be at most 14 days long.")
+            pauses.append({"id": uuid.uuid4().hex[:8], "start": start, "end": end})
+            pauses.sort(key=lambda p: p["start"])
+        elif args.get("action") == "remove":
+            pauses = [p for p in pauses if p["id"] != args.get("id")]
+        else:
+            raise SystemExit("unknown action")
+        config["pauses"] = pauses
+        write_json(CONFIG, config)
+        tick(state, config, now)
 
 
 def cmd_clear(_):
@@ -549,7 +602,8 @@ def cmd_status(args):
         settle(state, now)
         queue = state["queue"]
     config = read_json(CONFIG, DEFAULT_CONFIG)
-    sched = config["schedule"]
+    sched = with_pauses(config, now)
+    config["pauses"] = sched["pauses"]
     log_id = args.get("log")
     if not log_id:
         started = [i for i in queue if i.get("started")]
@@ -590,7 +644,7 @@ def cmd_tick(_):
 
 
 if __name__ == "__main__":
-    commands = {"add": cmd_add, "stop": cmd_stop, "pause": cmd_pause, "resume": cmd_resume, "clear": cmd_clear, "config": cmd_config,
+    commands = {"add": cmd_add, "stop": cmd_stop, "pause": cmd_pause, "resume": cmd_resume, "pauses": cmd_pauses, "clear": cmd_clear, "config": cmd_config,
                 "status": cmd_status, "services": cmd_services, "install-cron": cmd_install_cron, "tick": cmd_tick}
     name = sys.argv[1] if len(sys.argv) > 1 else ""
     if name not in commands:
