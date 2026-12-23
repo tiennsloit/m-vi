@@ -5,6 +5,7 @@ const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld("mvi", {
   getPcs: call("pcs:get"),
   savePc: call("pcs:save"),
+  fixTunnel: call("ssh:fixTunnel"),
   install: call("agent:install"),
   status: call("agent:status"),
   services: call("agent:services"),

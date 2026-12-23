@@ -87,6 +87,7 @@ handle("pcs:save", (i, form) => {
   return { hasPassword: !!passwords[i] };
 });
 
+handle("ssh:fixTunnel", (i) => remote.setupTunnel(conn(index(i))));
 handle("agent:install", (i) => remote.install(conn(index(i)), dataDir()));
 handle("agent:status", (i, logId) => remote.agent(conn(index(i)), dataDir(), "status", { log: logId || null }));
 handle("agent:add", async (i, steps, startAt) => {
