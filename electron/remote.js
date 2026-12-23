@@ -99,6 +99,56 @@ function hostVerifier(c, dataDir) {
   };
 }
 
+// Cloudflare's proxy only passes web traffic, so plain SSH to a host behind it times out.
+const CLOUDFLARE_V4 = ["173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+  "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15",
+  "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22"];
+function inCidr(ip, cidr) {
+  const n = (a) => a.split(".").reduce((x, o) => x * 256 + Number(o), 0);
+  const [base, bits] = cidr.split("/");
+  const size = 2 ** (32 - Number(bits));
+  return Math.floor(n(ip) / size) === Math.floor(n(base) / size);
+}
+async function behindCloudflare(host) {
+  try {
+    const addrs = await require("dns").promises.lookup(host, { all: true, family: 4 });
+    return addrs.length > 0 && addrs.every((a) => CLOUDFLARE_V4.some((r) => inCidr(a.address, r)));
+  } catch { return false; }
+}
+function cloudflareHint(c) {
+  return `${c.host} is behind Cloudflare, which blocks plain SSH. It needs a Cloudflare Tunnel: install cloudflared and add this to ~/.ssh/config on this Mac user, then press Save & connect:\n` +
+    `Host ${c.host}\n  User ${c.user}\n  ProxyCommand cloudflared access ssh --hostname %h\n` +
+    `(~/.ssh/config is per macOS user, so a setup made under another Mac user is not seen here.)`;
+}
+
+function findCloudflared() {
+  const { spawnSync } = require("child_process");
+  const win = process.platform === "win32";
+  const known = win ? [] : ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"];
+  for (const p of known) if (fs.existsSync(p)) return p;
+  const r = spawnSync(win ? "where" : "which", ["cloudflared"], { encoding: "utf8", windowsHide: true });
+  const first = r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() : "";
+  return first || null;
+}
+
+// Adds the Cloudflare Tunnel entry for this host to ~/.ssh/config (appends; never edits existing lines).
+function setupTunnel(c) {
+  const bad = problemWith(c);
+  if (bad) throw new Error(bad);
+  const cf = findCloudflared();
+  if (!cf) throw new Error(`cloudflared is not installed on this computer. Install it first (macOS: brew install cloudflared), then press Fix SSH setup again.`);
+  const dir = path.join(os.homedir(), ".ssh"), file = path.join(dir, "config");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let text = "";
+  try { text = fs.readFileSync(file, "utf8"); } catch {}
+  const has = text.split(/\r?\n/).some((l) => /^\s*Host\s+/i.test(l) && l.trim().split(/\s+/).slice(1).includes(c.host));
+  if (has) throw new Error(`~/.ssh/config already has an entry for ${c.host}, but it has no ProxyCommand. Edit it by hand.`);
+  const cmd = /\s/.test(cf) ? `"${cf}"` : cf;
+  const block = `\n# added by m-vi Deploy: ${c.host} through Cloudflare Tunnel\nHost ${c.host}\n  User ${c.user}\n  ProxyCommand ${cmd} access ssh --hostname %h\n`;
+  fs.appendFileSync(file, (text && !text.endsWith("\n") ? "\n" : "") + block, { mode: 0o600 });
+  return `Added ${c.host} to ~/.ssh/config.`;
+}
+
 function friendly(err, c, dataDir) {
   const m = String(err && (err.message || err));
   if (err && err.level === "client-authentication") return c.password ? "Wrong username or password." : "Login refused. Enter the password (or set up an SSH key).";
@@ -131,6 +181,13 @@ function run(c, dataDir, command, input = "", timeoutMs = 30000) {
       fn(v);
     };
     const timer = setTimeout(() => finish(reject, new Error(`${c.host} did not answer in time.`)), timeoutMs);
+    // A timeout with no ProxyCommand on a Cloudflare host: say why, instead of "is the PC on?".
+    const explain = async (err) => {
+      const msg = friendly(err, c, dataDir);
+      if (!hasProxy && /did not answer/.test(msg) && await behindCloudflare(c.host)) return cloudflareHint(c);
+      return msg;
+    };
+    let hasProxy = false;
     conn.on("ready", () => {
       conn.exec(command, (err, stream) => {
         if (err) return finish(reject, new Error(friendly(err, c, dataDir)));
@@ -146,8 +203,9 @@ function run(c, dataDir, command, input = "", timeoutMs = 30000) {
         stream.end(input);
       });
     });
-    conn.on("error", (err) => finish(reject, new Error(friendly(err, c, dataDir))));
+    conn.on("error", async (err) => finish(reject, new Error(await explain(err))));
     const cfg = sshConfig(c);
+    hasProxy = !!cfg.proxy;
     const opts = {
       host: cfg.hostname, port: c.port, username: c.user, readyTimeout: cfg.proxy ? 30000 : 12000, keepaliveInterval: 10000,
       hostVerifier: hostVerifier(c, dataDir),
@@ -206,4 +264,4 @@ async function agent(c, dataDir, command, payload) {
   return command === "status" || command === "services" ? JSON.parse(out) : out;
 }
 
-module.exports = { install, agent, problemWith };
+module.exports = { install, agent, problemWith, setupTunnel };

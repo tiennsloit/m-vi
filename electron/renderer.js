@@ -20,6 +20,7 @@ const clock = (epoch) => new Date(epoch * 1000).toLocaleString([], { weekday: "s
 function say(text, kind = "") {
   $("msg").textContent = text;
   $("msg").className = kind;
+  $("fixBtn").hidden = !text.includes("needs a Cloudflare Tunnel");
 }
 
 async function ok(promise) {
@@ -559,6 +560,16 @@ async function save() {
 $("connectBtn").onclick = () => act($("connectBtn"), async () => {
   await save();
   say("Connecting…");
+  const i = sel;
+  live[i].status = await ok(mvi.status(i, null));
+  live[i].error = "";
+  say("Connected.", "ok");
+});
+
+$("fixBtn").onclick = () => act($("fixBtn"), async () => {
+  await save();
+  const done = await ok(mvi.fixTunnel(sel));
+  say(done + " Connecting…");
   const i = sel;
   live[i].status = await ok(mvi.status(i, null));
   live[i].error = "";
