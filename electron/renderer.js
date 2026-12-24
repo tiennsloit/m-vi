@@ -78,7 +78,10 @@ function renderPhases() {
   $("phases").replaceChildren(...meta.phases.map((ph) => el("div", { className: "phase" },
     el("h3", { textContent: ph.title }),
     ...meta.steps.filter((s) => s.phase === ph.id).map((s) => {
-      const last = queue.filter((j) => j.step === s.id).at(-1);
+      // The badge shows the entry that matters now: the active one, else the next unfinished one, else the latest.
+      const mine = queue.filter((j) => j.step === s.id);
+      const last = mine.find((j) => ["running", "pausing", "stopping"].includes(j.state))
+        || mine.find((j) => ["queued", "paused"].includes(j.state)) || mine.at(-1);
       const box = el("input", { type: "checkbox", checked: checked[sel].has(s.id) });
       box.dataset.step = s.id;
       box.onchange = () => (box.checked ? checked[sel].add(s.id) : checked[sel].delete(s.id));
@@ -105,6 +108,9 @@ function renderQueue() {
     let sub = j.message || "";
     const quiet = activePause(s);
     if (j.state === "paused" && !j.held && quiet) sub = `paused for your scheduled pause, carries on at ${tzClock(quiet.end, pcTz())}`;
+    // "paused for blocked hours" is out of date once those hours are over and it only waits for another job.
+    else if (j.state === "paused" && !j.held && !s.must_be_free && !(j.start_at > s.now)
+      && queue.some((q) => ["running", "pausing", "stopping"].includes(q.state))) sub = "waiting for the running step to finish";
     if (j.state === "queued") sub = j.start_at && j.start_at > s.now ? "starts " + clock(j.start_at) : s.must_be_free ? "waiting for free hours" : "waiting its turn";
     const what = el("div", { className: "what", title: "Show this job's log" },
       title(j.step), el("span", { className: "badge " + j.state, textContent: j.state }),

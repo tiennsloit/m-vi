@@ -230,6 +230,12 @@ def settle(state, now):
             item.update(state="cancelled", message="stopped by you", ended=now)
         elif code == 0:
             item.update(state="done", message="", ended=now)
+            if resumable(item):
+                # A second entry for the same step would find no checkpoint and train again from
+                # step 0, then overwrite this result.
+                for other in state["queue"]:
+                    if other["step"] == item["step"] and other["state"] in ("queued", "paused"):
+                        other.update(state="skipped", message="already finished by another queue entry", ended=now)
         elif item["state"] == "pausing" or code == PAUSED_EXIT:
             item.update(state="paused", message="paused by you" if item.get("held") else "paused for blocked hours")
         elif code == GPU_BUSY_EXIT:
@@ -314,6 +320,21 @@ def cmd_add(args):
         raise SystemExit(f"unknown steps: {bad}")
     batch = uuid.uuid4().hex[:8]
     with locked_state() as state:
+        now = time.time()
+        settle(state, now)
+        # A training step has one checkpoint, so it can only be in the queue once.
+        for item in state["queue"]:
+            if item["state"] in FINISHED or item["step"] not in args["steps"] or not resumable(item):
+                continue
+            waiting = item["state"] in ("queued", "paused") and (item.get("start_at") or 0) > now
+            if args["steps"] == [item["step"]] and not args.get("start_at") and waiting and not item.get("held"):
+                item.update(start_at=None, message="")  # Run on a step that waits to retry: try now
+                tick(state, read_json(CONFIG, DEFAULT_CONFIG), now)
+                return
+            title = next(s["title"] for s in steps() if s["id"] == item["step"])
+            hint = "Press Resume on it." if item.get("held") else \
+                "It carries on by itself. To add it again, remove that entry first."
+            raise SystemExit(f"{title} is already in the queue. {hint}")
         for step in args["steps"]:
             state["queue"].append({"id": uuid.uuid4().hex[:12], "batch": batch, "step": step,
                                    "state": "queued", "start_at": args.get("start_at"), "message": ""})
