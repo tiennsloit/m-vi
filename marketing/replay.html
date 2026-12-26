@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>m-vi: two prompts, replayed</title>
+<style>html,body{margin:0;background:#000}canvas{display:block;width:100vw}</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// A condensed replay of the real Claude Code session that made the animation and the video: the prompts are
+// word for word, the steps and the clock are from the session's log. frame(t) draws one frame (render.mjs steps t).
+// Needs .media/ (node replay-media.mjs).
+const W=1920,H=1080,DUR=52,cv=document.getElementById('c'),g=cv.getContext('2d');
+const C={ink:'#f5f6f8',mute:'#9aa1ad',dim:'#6d7482',a:'#6366f1',af:'#a5b4fc',ok:'#7fd6a0',line:'#2b303b'};
+const FONT='-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,system-ui,sans-serif',MONO='"SF Mono",ui-monospace,Menlo,monospace';
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),mix=(a,b,p)=>a+(b-a)*p,lin=(t,s,d)=>cl((t-s)/d),out=(t,s,d)=>1-(1-lin(t,s,d))**4,io=(t,s,d)=>{const p=lin(t,s,d);return cl(p*p*p*(p*(6*p-15)+10))};
+const hit=(t,s,k=6)=>t<s?0:Math.exp(-(t-s)*k),rnd=i=>{const x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+function A(a,f){if(a<=.002)return;g.save();g.globalAlpha*=cl(a);f();g.restore()}
+function rr(x,y,w,h,r,fill,stroke,lw=2){g.beginPath();g.roundRect(x,y,Math.max(0,w),h,r);if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.lineWidth=lw;g.stroke()}}
+function T(s,x,y,size,o={}){g.font=`${o.w||600} ${size}px ${o.mono?MONO:FONT}`;g.letterSpacing=(!o.mono&&size>60?-size*.025:0)+'px';g.textAlign=o.al||'left';g.textBaseline='alphabetic';g.fillStyle=o.c||C.ink;g.fillText(s,x,y);const w=g.measureText(s).width;g.letterSpacing='0px';return w}
+function glow(x,y,r,c,a){if(a<=0)return;g.save();g.globalCompositeOperation='lighter';g.globalAlpha*=cl(a);const q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,c);q.addColorStop(.45,c+'55');q.addColorStop(1,c+'00');g.fillStyle=q;g.fillRect(x-r,y-r,2*r,2*r);g.restore()}
+function rise(s,x,y,size,t,o={}){const p=out(t,0,.7);A(p,()=>{if(p<.95)g.filter=`blur(${((1-p)*14).toFixed(1)}px)`;T(s,x,y+(1-p)*60,size,{w:700,al:'center',...o})})}
+const clock=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+
+/* ---------- footage ---------- */
+const N={red:120,data:120,train:60,export:60,cut0:120,cut1:120,cut2:120,cut3:120,cut4:120},IMG={};
+async function need(name,i){i=Math.round(cl(i,0,N[name]-1));const k=`${name}-${i}`;if(!IMG[k]){const m=new Image();m.src=`.media/${k}.jpg`;await m.decode();IMG[k]=m;const ks=Object.keys(IMG);if(ks.length>24)delete IMG[ks[0]]}return IMG[k]}
+
+/* ---------- the two prompts and what followed ---------- */
+const P1='create task aand github task and work "Make animation to illustrate what are the details exaple of of each steps in from beginning to end like install training env, base line core, phase 1 2,3,4 in detail"';
+const P2='based on that animation make a super cool video for marketing in mp4 with good quality';
+const S=[
+ {prompt:P1,hot:'Make animation to illustrate',from:4,cps:35,enter:10.5,end:16,open:3,model:'Opus 5.5',real:569,rows:[
+  ['tool','Bash','Look at project layout, README and open issues'],['tool','Bash','Read steps definition and the plan issue'],
+  ['tool','Bash','Create GitHub issue for the pipeline animation'],['res','https://github.com/tiennsloit/m-vi/issues/9'],
+  ['tool','save_task','Animated walkthrough of the pipeline, GH #9'],
+  ['say',"I have the step details; building the animation."],
+  ['tool','Write','docs/pipeline-animation.html'],['res','Wrote 425 lines'],
+  ['tool','Bash','Apply layout fixes and syntax-check the script'],['res','syntax ok'],
+  ['tool','Bash','Screenshot final states of 12 scenes as a grid'],['tool','Bash','Fix overlapping labels in two scenes'],
+  ['say','Animated walkthrough of all 15 pipeline steps: done.']]},
+ {prompt:P2,hot:'super cool video',from:25,cps:26,enter:29,end:36,open:24,model:'Opus 5.6',real:529,rows:[
+  ['say',"I'll render it frame by frame, so motion stays smooth at 1080p60."],
+  ['tool','Write','marketing/video.html'],['res','Wrote 246 lines'],['tool','Write','marketing/render.mjs'],['res','Wrote 69 lines'],
+  ['tool','Write','marketing/music.py'],['res','Wrote 174 lines'],
+  ['tool','Bash','Render test stills and synthesize the soundtrack'],['res','wrote music.wav'],
+  ['tool','Bash','Fix the visual issues, re-render stills'],
+  ['tool','Bash','Render the full 1080p60 video'],['bar'],
+  ['say','m-vi-promo.mp4: 52 seconds, 1080p at 60 fps, with sound.']]}];
+const FS=28,LH=42,TW=1560,TH=880,TX=(W-TW)/2,TY=78,PAD=40;
+g.font=`500 ${FS}px ${MONO}`;const CW=g.measureText('M'.repeat(50)).width/50,COLS=Math.floor((TW-PAD*2)/CW)-2;
+function wrap(s){const r=[];let a=0;while(s.length-a>COLS){let b=s.lastIndexOf(' ',a+COLS);r.push([a,b+1]);a=b+1}r.push([a,s.length]);return r}
+S.forEach(s=>{s.lines=wrap(s.prompt);s.hs=s.prompt.indexOf(s.hot);
+  const bar=s.rows.findIndex(r=>r[0]==='bar'),n=s.rows.length,t0=s.enter+.35;
+  s.at=s.rows.map((r,i)=>bar<0?t0+i*(s.end-1-t0)/(n-1):i<=bar?t0+i*(32.4-t0)/bar:35.25)});
+const typed=(s,t)=>Math.floor(cl((t-s.from)*s.cps,0,s.prompt.length));
+function caret(s,t){const n=typed(s,t),k=s.lines.findIndex(([a,b])=>n<=b),i=k<0?s.lines.length-1:k;return[(n-s.lines[i][0]+2)*CW,i]}
+
+function promptText(s,x,y,n,t){
+  s.lines.forEach(([a,b],i)=>{const yy=y+i*LH;
+    const ha=Math.max(a,s.hs),hb=Math.min(b,s.hs+s.hot.length),p=io(t,s.enter-.5,.6);
+    if(hb>ha&&p>0){const hx=x+(ha-a)*CW,hw=(hb-ha)*CW;A(.9,()=>{g.save();g.shadowColor=C.a;g.shadowBlur=36;rr(hx-6,yy-30,(hw+12)*p,40,8,C.a);g.restore()})}
+    if(n>a)T(s.prompt.slice(a,Math.min(b,n)),x,yy,FS,{mono:1,w:500})});
+}
+function terminal(s,t){
+  g.save();g.shadowColor='rgba(99,102,241,.42)';g.shadowBlur=100;rr(TX,TY,TW,TH,22,'#0c0d12');g.restore();rr(TX,TY,TW,TH,22,null,'#363c4b');
+  rr(TX,TY,TW,54,[22,22,0,0],'#171920');[0,1,2].forEach(i=>{g.fillStyle=['#ff5f57','#febc2e','#28c840'][i];g.beginPath();g.arc(TX+32+i*28,TY+27,8,0,7);g.fill()});T('m-vi',W/2,TY+36,22,{al:'center',c:C.mute});
+  const x=TX+PAD,top=TY+54;g.save();g.beginPath();g.rect(TX+2,top,TW-4,TH-56);g.clip();
+  const n=s.lines.length,ph=n*LH+26,sent=t>=s.enter,bx=104;
+  // everything under the header, with a smooth scroll
+  let y=bx+(sent?ph+24:0);const pos=s.rows.map((r,i)=>{const p=out(t,s.at[i],.22),h=(r[0]==='res'||s.rows[i+1]?.[0]==='res'||s.rows[i+1]?.[0]==='bar'?LH:LH+14)+(r[0]==='bar'?14:0),o=y;y+=h*p;return[o,p]});
+  const box=sent?LH+30:ph,scroll=Math.max(0,y+box+34-(TH-56));g.translate(0,top-scroll);
+  T('Claude Code',x,62,FS,{mono:1,w:700});T('v2.1.358',x+12*CW,62,FS,{mono:1,w:400,c:C.dim});T(`${s.model} · ~/Projects/m-vi`,x+22*CW,62,FS,{mono:1,w:400,c:C.mute});
+  if(sent){const f=hit(t,s.enter,3);rr(TX+18,bx,TW-36,ph,12,'#20232d',`rgba(165,180,252,${.25+.75*f})`,2+f*3);T('❯',x,bx+42,FS,{mono:1,w:700,c:C.af});promptText(s,x+2*CW,bx+42,1e9,t);
+    s.rows.forEach((r,i)=>{const[o,p]=pos[i];if(p<=0)return;const yy=o+32+(1-p)*16;A(p,()=>{
+      if(r[0]==='tool'){T('●',x,yy,FS-4,{mono:1,c:C.ok});const w=T(r[1],x+2*CW,yy,FS,{mono:1,w:700});T(`(${r[2]})`,x+2*CW+w,yy,FS,{mono:1,w:400,c:'#c5cad6'})}
+      else if(r[0]==='res')T('⎿  '+r[1],x+2*CW,yy,FS,{mono:1,w:400,c:C.dim});
+      else if(r[0]==='say'){T('●',x,yy,FS-4,{mono:1});T(r[1],x+2*CW,yy,FS,{mono:1,w:500})}
+      else{const q=lin(t,s.at[i]+.1,2.6),e=q*q*(3-2*q),bw=900;T('⎿',x+2*CW,yy,FS,{mono:1,c:C.dim});rr(x+5*CW,yy-22,bw,26,13,'#20232d');const gr=g.createLinearGradient(x,0,x+bw,0);gr.addColorStop(0,'#4f46e5');gr.addColorStop(1,'#a5b4fc');if(e>.03)rr(x+5*CW,yy-22,bw*e,26,13,gr);glow(x+5*CW+bw*e,yy-9,60,C.af,q<1?.8:0);T(`${Math.round(3120*e).toLocaleString('en-US')} / 3,120 frames`,x+5*CW+bw+24,yy,FS,{mono:1,w:600,c:C.af})}})})}
+  // input box
+  const by=y;g.fillStyle='#3a4050';g.fillRect(TX+18,by,TW-36,2);g.fillRect(TX+18,by+box,TW-36,2);T('❯',x,by+42,FS,{mono:1,w:700,c:C.af});
+  const k=sent?0:typed(s,t);if(!sent)promptText(s,x+2*CW,by+42,k,t);
+  const[cx,ci]=sent?[2*CW,0]:caret(s,t),px=x+cx,py=by+42+ci*LH,ty=t>s.from&&k<s.prompt.length;
+  if(ty||t%1<.55){g.fillStyle=C.af;g.fillRect(px+1,py-27,CW-2,36)}
+  if(ty){glow(px,py-10,130,C.a,.75);for(let i=0;i<14;i++){const id=k-i;if(id<1)break;const a=(t-s.from)-id/s.cps,an=rnd(id)*6.28;A((1-a*2.4)*.9,()=>{g.fillStyle=C.af;g.beginPath();g.arc(px-i*CW+Math.cos(an)*a*150,py-12+Math.sin(an)*a*110,3.2*(1-a*2),0,7);if(a<.45)g.fill()})}}
+  g.restore();
+}
+/* camera: close on the caret while typing, back out when the work starts */
+function cam(s,t){let fx=0,n=0;for(let d=-.7;d<=.7;d+=.1){fx+=TX+PAD+caret(s,t+d)[0];n++}fx/=n;
+  const z=io(t,s.from-.7,1)*(1-io(t,s.enter+.6,1)),sc=mix(1,1.21,z);return{sc,x:mix(W/2,cl(fx,W/2-14,W/2+14),z),y:mix(H/2,TY+54+104+s.lines.length*LH/2+190,z)}}
+function withCam(s,t,f){const c=cam(s,t),e=out(t,s.open,1.1),k=(1-e),kick=hit(t,s.enter,7)*.025;g.save();g.translate(W/2,H/2);
+  g.transform(1-k*.25,k*.16,-k*.22,1-k*.1,k*420,k*560);g.scale(c.sc*(1+kick)*mix(.8,1,e),c.sc*(1+kick)*mix(.8,1,e));g.translate(-c.x,-c.y+Math.sin(t*1.3)*3);A(e,f);g.restore()}
+
+function pill(label,right,t,s,d){const p=out(t,s,.5)*(1-io(t,d-.35,.3));A(p,()=>{g.font=`700 34px ${FONT}`;const a=g.measureText(label).width;g.font=`600 34px ${MONO}`;const b=right?g.measureText(right).width+34:0,w=a+b+84,x=W/2-w/2,y=976+(1-p)*50;g.save();g.shadowColor='rgba(0,0,0,.7)';g.shadowBlur=40;rr(x,y,w,72,36,'#1b1d36',C.a,3);g.restore();T(label,x+42,y+48,34,{w:700});if(right)T(right,x+42+a+34,y+48,34,{mono:1,c:C.af})})}
+
+/* ---------- background ---------- */
+function bg(t){g.fillStyle='#07080c';g.fillRect(0,0,W,H);glow(W*(.25+.08*Math.sin(t*.35)),H*(.2+.1*Math.cos(t*.3)),1000,'#4f46e5',.36);glow(W*(.82+.06*Math.cos(t*.28)),H*(.85+.06*Math.sin(t*.4)),900,'#7c3aed',.26);
+  for(let i=0;i<150;i++){const z=((rnd(i)*2000-t*110)%2000+2000)%2000+60,f=760/z,x=W/2+(rnd(i+300)-.5)*3600*f,y=H/2+(rnd(i+600)-.5)*2200*f;A(cl((2060-z)/700)*cl((z-60)/200)*.5,()=>{g.fillStyle=i%3?C.a:C.af;g.beginPath();g.arc(x,y,cl(3*f,.8,9),0,7);g.fill()})}}
+
+function intro(t){A(1-io(t,2.55,.4),()=>{const z=1+t*.02+io(t,2.5,.5)*.5;g.translate(W/2,H/2);g.scale(z,z);g.translate(-W/2,-H/2);rise('Two prompts.',W/2,520,230,t-.1);rise('One animation. One video.',W/2,670,92,t-1,{c:C.af});rise('A condensed replay of a real Claude Code session',W/2,790,40,t-1.5,{w:400,c:C.mute})})}
+
+/* ---------- the animation page ---------- */
+function browser(m,x,y,w,h,clipX){g.save();g.beginPath();g.roundRect(x,y,w,h,20);g.clip();g.drawImage(m,x,y+48,w,h-48);if(clipX){const[m2,cx]=clipX;g.beginPath();g.rect(x,y+48,(w)*cx,h);g.clip();g.drawImage(m2,x,y+48,w,h-48)}g.restore()}
+async function page(t){
+  const p=out(t,16,.8),q=io(t,23.6,.4),w=1500,h=944,x=(W-w)/2,y=58,wipe=io(t,19,1);
+  let a,b;if(t<20.4){const i=(t-16)/4.4*119;a=await need('red',i);b=wipe>0?await need('data',i):null}else if(t<22.1)a=await need('train',(t-20.4)/1.7*59);else a=await need('export',(t-22.1)/1.9*59);
+  const cut=Math.max(hit(t,20.4,8),hit(t,22.1,8));
+  A(p*(1-q),()=>{const z=mix(.35,1,p)*(1+cut*.02)*(1+q*.4)*(1+(t-16)*.004);g.translate(W/2,H/2+(1-p)*260);g.scale(z,z);g.translate(-W/2,-H/2);
+    g.save();g.shadowColor=wipe<.5?'rgba(255,74,28,.5)':'rgba(99,102,241,.6)';g.shadowBlur=120;rr(x,y,w,h,20,'#171920');g.restore();
+    browser(a,x,y,w,h,b&&[b,wipe]);if(wipe>0&&wipe<1){const X=x+w*wipe;g.fillStyle='#e0e7ff';g.fillRect(X-3,y+48,6,h-48);glow(X,H/2,420,C.af,.7)}
+    rr(x,y,w,h,20,null,'#3a4050');[0,1,2].forEach(i=>{g.fillStyle='#4a5063';g.beginPath();g.arc(x+30+i*26,y+24,7,0,7);g.fill()});T('pipeline-animation.html',W/2,y+33,22,{al:'center',c:C.mute})});
+}
+/* ---------- the video, out of the terminal and onto the whole screen ---------- */
+async function film(t){const k=cl(Math.floor((t-36)/2),0,4),lt=(t-36)-k*2,m=await need('cut'+k,lt*60),p=io(t,36,.9),q=io(t,45.6,.4),z=1+hit(lt,0,7)*.05*(k>0);
+  A(lin(t,36,.15)*(1-q),()=>{const w=mix(700,W,p)*z,h=w*9/16,cy=mix(640,H/2,p);g.save();g.shadowColor=C.a;g.shadowBlur=130*(1-p);g.beginPath();g.roundRect(W/2-w/2,cy-h/2,w,h,26*(1-p));g.fillStyle='#000';g.fill();g.clip();g.shadowBlur=0;g.drawImage(m,W/2-w/2,cy-h/2,w,h);g.restore()});
+  if(k&&lt<.4)A(hit(lt,0,10)*.3,()=>{g.fillStyle=C.af;g.fillRect(0,0,W,H)});}
+
+/* ---------- end ---------- */
+async function end(t){const a=await need('train',42),b=await need('cut0',110);
+  rise('Two prompts. That was the brief.',W/2,150,84,t-.1);
+  [[P1,S[0].hot,a,'An animated page','9 min 29 s'],[P2,S[1].hot,b,'A 52-second film','8 min 49 s']].forEach(([p,hot,m,l,d],i)=>{const y=225+i*360,e=out(t,.5+i*.5,.8);
+    A(e,()=>{g.translate((1-e)*(i?300:-300),0);rr(150,y,960,320,26,'#12141b',C.line);T('❯',190,y+66,30,{mono:1,w:700,c:C.af});
+      g.font=`500 27px ${MONO}`;const cw=g.measureText('M').width,cols=50;let s=0,r=0;const hs=p.indexOf(hot),he=hs+hot.length;while(s<p.length){let f=p.length-s<=cols?p.length:p.lastIndexOf(' ',s+cols)+1;const yy=y+66+r*44,ha=Math.max(s,hs),hb=Math.min(f,he);if(hb>ha)rr(226+(ha-s)*cw-5,yy-29,(hb-ha)*cw+10,39,8,C.a);T(p.slice(s,f),226,yy,27,{mono:1,w:500});s=f;r++}
+      const ar=lin(t,1.2+i*.5,.4);g.strokeStyle=C.af;g.lineWidth=7;g.lineCap='round';g.lineJoin='round';A(ar,()=>{g.beginPath();g.moveTo(1140,y+160);g.lineTo(1140+76*ar,y+160);g.moveTo(1194,y+138);g.lineTo(1216,y+160);g.lineTo(1194,y+182);g.stroke()});
+      const iw=410,ih=231;g.save();g.shadowColor=C.a;g.shadowBlur=50;rr(1300,y,iw,ih,16,'#000');g.restore();g.save();g.beginPath();g.roundRect(1300,y,iw,ih,16);g.clip();const s1=Math.max(iw/m.width,ih/m.height);g.drawImage(m,1300,y,m.width*s1,m.height*s1);g.restore();rr(1300,y,iw,ih,16,null,'#4a5063');
+      T(l,1300,y+280,36,{w:700});T(d,1300,y+318,30,{w:500,c:C.af})})});
+  rise('github.com/tiennsloit/m-vi  ·  made with Claude Code',W/2,1010,38,t-1.9,{w:500,c:C.mute});
+}
+
+async function draw(t){
+  g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.filter='none';bg(t);
+  if(t<3)A(1,()=>intro(t));
+  const s=t<24?S[0]:S[1];
+  if(t>=3&&t<16.8||t>=24&&t<37)A(1-(t<24?io(t,16,.7):io(t,36.2,.7)),()=>withCam(s,t,()=>terminal(s,t)));
+  if(t>=16&&t<24)await page(t);
+  if(t>=36&&t<46)await film(t);
+  if(t>=46){const e=await end(t-46)}
+  const k=S.indexOf(s);
+  if(t>=3&&t<16||t>=24&&t<36){pill(`Prompt ${k+1} of 2`,'',t,s.from-.6,s.enter);const p=lin(t,s.enter+.3,s.end-.4-s.enter-.3);pill('▸▸ Sped up',clock(s.real*p)+' min',t,s.enter+.3,s.end)}
+  if(t>=16&&t<24){pill('Result: 15 animated steps','',t,16.5,18.1);pill('Then one small ask:','“make color like gucli.com, not red like that”',t,18.1,20.5);pill('Live on GitHub Pages','',t,20.6,24)}
+  [[10.5,.25],[16,.35],[24,.2],[29,.25],[36,.45],[46,.3]].forEach(([s,a])=>A(hit(t,s,8)*a,()=>{g.fillStyle=C.af;g.fillRect(0,0,W,H)}));
+  const f=Math.max(1-lin(t,0,.25),lin(t,DUR-.8,.75));if(f>0){g.globalAlpha=f;g.fillStyle='#000';g.fillRect(0,0,W,H);g.globalAlpha=1}
+}
+window.ready=document.fonts.ready.then(()=>true);
+window.frame=async(t,q=.96)=>{await draw(t);return cv.toDataURL('image/jpeg',q).slice(23)};
+if(!location.hash.includes('render')){const s=performance.now();(async function l(){await draw((performance.now()-s)/1000%DUR);requestAnimationFrame(l)})()}
+</script></body></html>

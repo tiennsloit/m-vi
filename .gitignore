@@ -6,3 +6,5 @@ __pycache__/
 .claude-memory/
 # the rendered video lives on R2, not in git
 marketing/*.mp4
+marketing/.media/
+marketing/__pycache__/
