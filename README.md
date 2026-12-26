@@ -4,7 +4,7 @@ Desktop app (macOS and Windows 11) to fine-tune a Vietnamese model on your own G
 
 Plan: https://github.com/tiennsloit/m-vi/issues/1
 
-**How the pipeline works, step by step:** [animated walkthrough](https://info.nguyensongtien.com/m-vi/pipeline-animation.html), from checking the PC to exporting the GGUF. Source: [`docs/pipeline-animation.html`](docs/pipeline-animation.html), served by GitHub Pages.
+**How the pipeline works, step by step:** [animated walkthrough](https://tiennsloit.github.io/m-vi/pipeline-animation.html), from checking the PC to exporting the GGUF. Source: [`docs/pipeline-animation.html`](docs/pipeline-animation.html), served by GitHub Pages.
 
 ## Install
 
