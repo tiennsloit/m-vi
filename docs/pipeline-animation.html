@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>m-vi pipeline walkthrough</title>
+<meta name="claude:search" content="An animated walkthrough of a training pipeline that turns an open base language model into a Vietnamese model on two older GPUs. Each of 15 steps, from checking the PC and installing the environment through baseline scoring, continued pretraining, instruction tuning, DPO, sample answers and GGUF export, plays as a small animated diagram with what goes in, what happens, what comes out and an example log. Play, pause and step controls; near-black and indigo style like a developer tool site.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f5f9,#0b0c0f);--ink:light-dark(#141923,#f5f6f8);--a:light-dark(#4f46e5,#6366f1);--af:light-dark(#4f46e5,#a5b4fc);--soft:light-dark(#eef0ff,#1b1d36);--mute:light-dark(#566074,#9aa1ad);--panel:light-dark(#fff,#15171c);--line:light-dark(#dfe3ea,#262a33);--term:light-dark(#141923,#06070a);--termink:#f5f6f8;--disp:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,"Segoe UI",system-ui,sans-serif;--text:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--text);-webkit-font-smoothing:antialiased;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:var(--disp);font-weight:700;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,52px);max-width:18em}
+header p{max-width:62ch;margin:14px 0 0;font-size:17px}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+.scroll{overflow-x:auto}
+#rail{background:var(--soft);border-block:1px solid var(--line);padding-block:14px}
+#rail .wrap{display:flex;gap:18px}
+.grp{flex:none}
+.grp span{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-bottom:6px;white-space:nowrap}
+.grp div{display:flex;gap:6px}
+.grp button{font:600 14px/1.2 var(--text);min-height:44px;padding:6px 14px;border:1px solid var(--line);border-radius:22px;background:var(--panel);color:var(--ink);cursor:pointer;white-space:nowrap}
+.grp button:hover{border-color:var(--a)}
+.grp button[aria-current=true]{background:var(--a);border-color:var(--a);color:#fff}
+.grp button.opt{border-style:dashed;border-color:var(--mute)}
+button:focus-visible{outline:3px solid var(--af);outline-offset:2px}
+#stage{background:var(--panel)}
+.grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:clamp(18px,3vw,40px);align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+svg#scene{width:100%;height:auto;display:block;background:var(--bg);border:1px solid var(--line);border-radius:14px}
+.ctl{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.ctl button{font:600 15px var(--text);min-height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.ctl button#play{background:var(--a);border-color:var(--a);color:#fff}
+.prog{flex:1 1 120px;height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--a)}
+#ph{font-size:14px;font-weight:600;color:var(--mute)}
+#title{font-size:clamp(30px,3.6vw,44px);margin:4px 0 6px}
+#tag{display:inline-block;font-size:13px;font-weight:600;color:var(--af);border:1px dashed var(--af);border-radius:12px;padding:1px 10px;margin-bottom:6px}
+dl{margin:10px 0 0;display:grid;gap:10px}
+dt{font-size:13px;font-weight:600;color:var(--af)}
+dd{margin:0;font-size:16px}
+#log{margin-top:16px;background:var(--term);color:var(--termink);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;min-height:12em;overflow-x:auto}
+#log div{white-space:pre;opacity:0;animation:fade .35s var(--d) both}
+#log div:last-child::after{content:"▍";color:#a5b4fc}
+#all h2{font-size:clamp(30px,4vw,42px);margin-bottom:18px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:22px}
+.cols h3{font-size:21px;border-top:2px solid var(--a);padding-top:8px;margin-bottom:8px}
+.cols button{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 0;color:var(--ink);font:inherit;cursor:pointer;min-height:44px}
+.cols button b{display:block;font-size:16px}
+.cols button small{display:block;font-size:14px;color:var(--mute)}
+.cols button:hover b{color:var(--af)}
+
+/* scene drawing */
+#scene .p{fill:var(--panel)}#scene .a{fill:var(--a)}#scene .k{fill:var(--ink)}#scene .q{fill:var(--mute)}
+#scene .w{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+#scene .o{fill:none;stroke:var(--ink);stroke-width:2}
+#scene .oa{fill:var(--soft);stroke:var(--a);stroke-width:2}
+#scene .h{fill:url(#hat);stroke:var(--line)}
+#scene .dash{fill:none;stroke:var(--mute);stroke-width:1.5;stroke-dasharray:5 4}
+#scene .dasha{fill:none;stroke:var(--af);stroke-width:2;stroke-dasharray:6 4}
+#scene .ln{stroke:var(--ink);stroke-width:2;fill:none}
+#scene .lm{stroke:var(--mute);stroke-width:1.5;fill:none;stroke-dasharray:4 4}
+#scene .la{stroke:var(--a);stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#scene .tk{stroke:var(--af);stroke-width:3.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#scene text{fill:var(--ink);font:15px var(--text)}
+#scene .ts{font-size:13px}#scene .tl{font-size:15px}#scene .tb{font-weight:700}
+#scene .big{font:700 32px var(--disp);letter-spacing:-.02em}
+#scene .tm{fill:var(--mute)}#scene .tA{fill:var(--af)}#scene .tw{fill:#fff}#scene .tbg{fill:var(--bg)}
+#scene .mono{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+#scene .tc{text-anchor:middle}#scene .te{text-anchor:end}
+
+.in{animation:fade .5s var(--d,0s) both}
+.gx{transform-box:fill-box;transform-origin:0 50%;animation:gx var(--t,1.2s) var(--d,0s) both cubic-bezier(.2,.7,.2,1)}
+.gy{transform-box:fill-box;transform-origin:50% 100%;animation:gy var(--t,1.2s) var(--d,0s) both cubic-bezier(.2,.7,.2,1)}
+.fly{animation:fly .9s var(--d,0s) both cubic-bezier(.2,.7,.2,1)}
+.pass{animation:pass 1.6s var(--d,0s) both ease-in-out}
+.sink{animation:sink 1s var(--d,0s) both ease-in}
+.draw{stroke-dasharray:1;stroke-dashoffset:1;animation:draw var(--t,1s) var(--d,0s) forwards}
+.pulse{animation:pulse 1.6s var(--d,0s) infinite}
+.spin{transform-box:fill-box;transform-origin:center;animation:spin .9s linear infinite}
+.scan{animation:scan 2.4s ease-in-out infinite alternate}
+.up{transform-box:fill-box;transform-origin:0 50%;animation:up 6s var(--d,0s) both ease-in-out}
+.down{transform-box:fill-box;transform-origin:0 50%;animation:down 6s var(--d,0s) both ease-in-out}
+@keyframes fade{from{opacity:0}}
+@keyframes gx{from{transform:scaleX(0)}}
+@keyframes gy{from{transform:scaleY(0)}}
+@keyframes fly{from{transform:translate(var(--x,0px),var(--y,0px));opacity:0}}
+@keyframes pass{0%{transform:translateX(-150px);opacity:0}25%{opacity:1}100%{transform:translateX(30px);opacity:1}}
+@keyframes sink{to{transform:translate(0,var(--y,-80px));opacity:0}}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes pulse{50%{opacity:.4}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes scan{to{transform:translateY(270px)}}
+@keyframes up{from{transform:scaleX(.62)}}
+@keyframes down{from{transform:scaleX(1.55)}}
+#stage.paused *,#stage.paused #log div{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){*,#log div{animation:none!important}.draw{stroke-dashoffset:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>From a bare PC to a Vietnamese model in 15 steps</h1>
+  <p>What m-vi Deploy runs on each PC, in order. Phase 0 prepares the PC and scores the untouched Qwen3-4B-Base. Phases 1 to 3 teach it Vietnamese text, then conversations, then preferences. Phase 4 reads its answers and packs it into one GGUF file for Ollama or llama.cpp.</p>
+</div></header>
+
+<nav id="rail" class="band scroll" aria-label="Steps"><div class="wrap" id="railin"></div></nav>
+
+<main id="stage" class="band"><div class="wrap grid">
+  <div>
+    <svg id="scene" viewBox="0 0 600 380" role="img" aria-labelledby="title"></svg>
+    <div class="ctl">
+      <button id="prev" type="button">Previous</button>
+      <button id="play" type="button">Pause</button>
+      <button id="next" type="button">Next</button>
+      <div class="prog" aria-hidden="true"><i id="bar"></i></div>
+    </div>
+    <p class="note">Logs and the phở answer are illustrations shaped like the real output. The figures 81.6%, 54.2%, 250 tokens/s, 16.8 GB, ≈175 tokens/s and the resume at step 1272 come from real runs on PC 1.</p>
+  </div>
+  <div>
+    <div id="ph"></div>
+    <h2 id="title"></h2>
+    <div id="tagbox"></div>
+    <dl>
+      <dt>Goes in</dt><dd id="in"></dd>
+      <dt>What happens</dt><dd id="does"></dd>
+      <dt>Comes out</dt><dd id="out"></dd>
+    </dl>
+    <div id="log" aria-label="Example log"></div>
+  </div>
+</div></main>
+
+<section id="all" class="band"><div class="wrap">
+  <h2>Every step and what it leaves on the PC</h2>
+  <div class="cols" id="cols"></div>
+</div></section>
+
+<script>
+{
+const r=(x,y,w,h,c='p',d=0,st='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" class="${c}" style="--d:${d}s;${st}"/>`;
+const t=(x,y,s,c='',d=0,st='')=>`<text x="${x}" y="${y}" class="${c}" style="--d:${d}s;${st}">${s}</text>`;
+const tick=(x,y,d)=>`<path class="draw tk" pathLength="1" d="M${x-7} ${y} l5 6 l10 -12" style="--d:${d}s;--t:.4s"/>`;
+const arrow=(x1,y1,x2,y2,d)=>`<path class="draw la" pathLength="1" d="M${x1} ${y1} L${x2} ${y2} m-9 -7 l9 7 l-9 7" style="--d:${d}s;--t:.6s"/>`;
+const num=(x,y,to,c,d,dur,dec=0,suf='')=>`<text x="${x}" y="${y}" class="${c} in" style="--d:${d}s" data-to="${to}" data-d="${d}" data-dur="${dur}" data-dec="${dec}" data-suf="${suf}">0${suf}</text>`;
+const defs=`<defs><pattern id="hat" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="var(--panel)"/><rect width="3" height="8" fill="var(--line)"/></pattern></defs>`;
+
+function sCheck(){
+  const items=['GPU 0 · Quadro M6000 · 24 GB','GPU 1 · Quadro M6000 · 24 GB','NVIDIA driver answers (nvidia-smi)','Disk: 60 GB or more free in ~/.mvi','curl, git and cron installed','huggingface.co reachable'];
+  return r(30,40,170,300,'p in')+[0,1,2,3].map(i=>r(50,60+i*18,130,8,'q in',.1)).join('')
+   +r(50,215,130,44,'a in',.3)+t(115,242,'M6000 24 GB','tw tc ts tb in',.3)
+   +r(50,270,130,44,'a in',.5)+t(115,297,'M6000 24 GB','tw tc ts tb in',.5)
+   +`<rect class="scan" x="36" y="48" width="158" height="4" rx="2" fill="var(--a)"/>`
+   +t(115,365,'the PC','tm tc ts in')
+   +items.map((s,i)=>{const y=58+i*46,d=.8+i*.9;return `<circle class="o in" cx="250" cy="${y}" r="14" style="--d:${d}s"/>${tick(250,y,d+.35)}${t(276,y+5,s,'tl in',d)}`}).join('')
+   +t(236,350,'All good. Nothing on the PC was changed.','tA tb tl in',6.4);
+}
+function sSetup(){
+  const pk=['uv, the installer','Python 3.11','PyTorch 2.7.1 + CUDA 12.6','transformers 4.57.1','peft 0.17.1','datasets 3.6.0'];
+  return r(150,282,300,78,'k in')+t(300,327,'~/.mvi  ·  no sudo','tbg tc tl tb in')
+   +pk.map((s,i)=>{const y=242-i*40,c=i==2?'a':'p',tc=i==2?'tw':'';return `<g class="fly" style="--y:-320px;--d:${.4+i*.9}s">${r(170,y,260,34,c+(i==2?'':' oa'),0,i==2?'':'stroke:var(--line);stroke-width:1.5')}${t(300,y+22,s,'tc tl tb '+tc)}</g>`}).join('')
+   +r(500,40,30,320,'w')+r(500,40,30,320,'a gy',.5,'--t:5.5s')+t(540,62,'≈5 GB','tl tb in',5.6)
+   +r(20,60,120,60,'p in',6.4)+tick(42,90,6.7)+t(60,95,'GPU 0 works','ts tb in',6.4)
+   +r(20,135,120,60,'p in',7)+tick(42,165,7.3)+t(60,170,'GPU 1 works','ts tb in',7)
+   +t(20,222,'a 512×512 matrix','ts tm in',6.4)+t(20,240,'multiply on each','ts tm in',6.4);
+}
+function fan(cx,cy){return `<circle cx="${cx}" cy="${cy}" r="28" class="o"/><g class="spin"><path class="ln" d="M${cx-22} ${cy} L${cx+22} ${cy} M${cx} ${cy-22} L${cx} ${cy+22}"/></g>`}
+function sSmoke(){
+  let s='';
+  for(const i of [0,1]){const x=30+i*290;s+=r(x,40,250,165,'p in',i*.2)+t(x+20,66,'GPU '+i+' · M6000','tl tb in',i*.2)+fan(x+70,100)+fan(x+160,100)
+    +r(x+20,152,210,18,'w')+r(x+20,152,147,18,'a gx',1,'--t:3s')+t(x+20,190,'VRAM 16.8 of 24 GB','ts in',3.6);}
+  s+=`<path class="lm pulse" d="M155 210 Q300 262 445 210"/>`+t(300,250,'gradients synced over gloo','ts tc tm in',.6);
+  s+=[0,1,2,3,4].map(i=>r(115+i*76,270,64,30,'k in',1+i*1.1)+t(147+i*76,290,'step '+(i+1),'tbg ts tc tb in',1+i*1.1)).join('');
+  return s+num(300,350,250,'big tc',1,5.5,0,' tokens/s')+t(300,372,'random tokens · 5 steps · nothing saved','ts tc tm in',1);
+}
+function sEval(){
+  const opt=['A. Huế','B. Hà Nội','C. Đà Nẵng','D. Cần Thơ'],pr=[.07,.81,.08,.04];
+  let s=r(15,20,335,225,'p in')+t(30,48,'Hà Nội là thủ đô của Việt Nam, nằm bên','ts in',.2)+t(30,66,'bờ sông Hồng…','ts in',.2)
+   +t(30,94,'Theo đoạn văn, thủ đô của Việt Nam là gì?','ts tb in',.5)
+   +opt.map((o,i)=>t(30,122+i*22,o,'ts in',.7+i*.1)).join('')+t(30,228,'Đáp án:','tA tb tl in',1.1);
+  s+=t(372,38,'chance of the next token','ts tm in',1.3)+pr.map((p,i)=>{const y=56+i*44;return t(372,y+16,' '+'ABCD'[i],'tl tb in',1.3)+r(398,y,180,22,'w',0)+r(398,y,Math.max(4,180*p),22,i==1?'a gx':'q gx',1.5+i*.15)}).join('')
+   +tick(560,111,2.6)+t(372,240,'the highest one is its answer','ts tm in',2.6);
+  for(const [i,lab,v] of [[0,'Belebele vi',81.6],[1,'Global-MMLU vi',54.2]]){const y=272+i*46;
+    s+=t(15,y+17,lab,'tl tb in',3)+r(150,y,400,24,'w')+r(150,y,400*v/100,24,i?'k gx':'a gx',3.2,'--t:2.6s')+num(158+400*v/100,y+18,v,'tl tb',3.2,2.6,1,'%');}
+  return s+`<path class="lm in" style="--d:3s" d="M250 264 V346"/>`+t(254,370,'25% = guessing · 500 questions each','ts tm in',3);
+}
+function sDataCpt(){
+  const src=[['FineWeb2 vie_Latn',.75],['Wikipedia vi',.10],['FineWeb-Edu, English',.10],['Code',.05]];
+  let s='';
+  src.forEach(([n,sh],i)=>{const y=22+i*60;s+=r(10,y,165,50,i==0?'oa in':'p in',i*.15)+t(20,y+20,n,'ts tb in',i*.15)+t(26+145*sh,y+42,Math.round(sh*100)+'%','ts tb tA in',.3+i*.15)+r(20,y+32,Math.max(6,145*sh),8,'a gx',.3+i*.15);
+    for(let k=0;k<3;k++)s+=r(182,y+18,24,14,'q pass',.6+k*1.3+i*.3);});
+  s+=r(205,18,48,250,'k in')+t(229,290,'filter','ts tc tb in')+t(229,306,'+ dedupe','ts tc tb in');
+  s+=r(200,318,58,44,'o in',.2)+`<g class="fly" style="--y:-60px;--d:2.3s">${r(212,332,16,12,'q')}</g><g class="fly" style="--y:-60px;--d:3.9s">${r(232,336,16,12,'q')}</g>`;
+  s+=t(266,346,'dropped: under 200 characters','ts tm in',2.4)+t(266,364,'dropped: same text seen before','ts tm in',4);
+  s+=t(280,36,'“Phở là món ăn truyền thống…”','tl in',1.4)+arrow(380,46,380,62,1.8);
+  const pcs=['Ph','ở',' là',' món',' ăn',' truyền','…'];let x=280;
+  pcs.forEach((p,i)=>{const w=16+p.length*8;s+=r(x,70,w,26,'p in',2+i*.12,'stroke:var(--line)')+t(x+w/2,88,p.replace(' ','␣'),'ts tc in',2+i*.12);x+=w+4;});
+  s+=t(280,128,'packed into rows of 512 tokens','ts tb in',2.6);
+  const eos=[[5,17],[9],[2,14,20],[11]];
+  for(let row=0;row<4;row++){let g='';for(let j=0;j<22;j++)g+=`<rect x="${280+j*14}" y="${140+row*30}" width="12" height="22" rx="2" class="${eos[row].includes(j)?'a':'q'}"/>`;s+=`<g class="gx" style="--d:${3+row*.6}s;--t:.9s">${g}</g>`;}
+  s+=`<path class="ln in" style="--d:4.6s" d="M412 192 L412 252"/>`+t(418,262,'end of one document','ts in',4.6);
+  return s+t(280,290,'cpt/data.npz','tl tb in',5.6)+num(280,308,195312,'ts',5.6,1.4,0,' rows × 512 = 100M tokens');
+}
+function stack(merged){
+  let s='';for(let i=0;i<6;i++){const y=30+i*40;s+=r(20,y,150,32,'p in',i*.08)+(merged?r(20,y,8,32,'a in',.5):'')+t(95,y+21,i==0?'frozen weights':'layer','ts tc tm in',i*.08)+r(176,y+4,48,24,'a in pulse',.8+i*.15)+t(200,y+21,'LoRA','tw ts tc tb in',.8+i*.15);}
+  return s+t(20,288,merged?'base with Phase 1 merged in':'Qwen3-4B-Base, 36 layers','ts tb in',.3)+t(20,306,'≈33M of 4B weights train (0.8%)','ts in',1.4);
+}
+function chart(end){
+  const x0=262,y0=30,w=318,h=140;let d='';
+  for(let k=0;k<=40;k++){const l=end+1.25*Math.exp(-k/6)+.06*Math.sin(k*1.7);d+=(k?'L':'M')+(x0+w*k/40).toFixed(1)+' '+(y0+h*(1-(l-end+.3)/1.8)).toFixed(1)+' ';}
+  let lr='';for(let k=0;k<=40;k++){const v=k<2?(k+1)/2:.1+.45*(1+Math.cos(Math.PI*(k-2)/38));lr+=(k?'L':'M')+(x0+w*k/40).toFixed(1)+' '+(232-34*v).toFixed(1)+' ';}
+  return `<path class="ln in" d="M${x0} ${y0} V${y0+h} H${x0+w}"/>`+t(x0+6,y0+12,'loss','ts tm in')
+   +`<path class="draw la" pathLength="1" d="${d}" style="--d:.8s;--t:5s"/>`+t(x0+w,y0+h-50,'≈'+end.toFixed(1),'tl tb te tA in',5.8)
+   +`<path class="draw ln" pathLength="1" d="${lr}" style="--d:.8s;--t:5s;stroke:var(--mute)"/>`+t(x0,250,'learning rate: warm-up, then cosine down to 1/10','ts tm in',1);
+}
+function sTrainCpt(){
+  return defs+stack(false)+chart(2.3)
+   +t(400,282,'07:00–09:00 blocked','ts tb in',3)
+   +r(262,292,138,26,'a gx',1,'--t:2s')+r(400,292,70,26,'h in',3)+r(470,292,110,26,'a gx',4.4,'--t:1.6s')
+   +[290,320,350,380].map((x,i)=>`<path class="ln in" style="--d:${1.4+i*.35}s;stroke:var(--bg)" d="M${x} 294 V316"/>`).join('')
+   +r(422,322,28,26,'k in',3.2)+r(428,322,16,9,'w in',3.2)
+   +t(262,340,'checkpoint every 15 min','ts tm in',1.6)+t(456,340,'saved, then resumed','ts tb in',3.4)+t(456,358,'at step 1273','ts in',4.4);
+}
+function sTrainSft(){
+  return defs+stack(true)+chart(1.4).replace('≈1.4','falls')
+   +t(262,282,'loss counts only the answer','ts tb in',2.4)
+   +r(262,292,110,26,'q gx',2.6)+r(372,292,150,26,'a gx',3)+r(522,292,58,26,'h gx',3.4)
+   +t(268,340,'prompt','ts tm in',2.6)+t(378,340,'answer','ts tb in',3)+t(526,340,'pad','ts tm in',3.4)
+   +t(262,362,'same pause and resume as Phase 1','ts tm in',4);
+}
+function sEvalCmp(cur){
+  const st=['base','cpt','sft','dpo'],nm={base:'untouched',cpt:'after Phase 1',sft:'after Phase 2',dpo:'after Phase 3'},val={base:[81.6,54.2]};
+  const upto=st.slice(0,st.indexOf(cur)+1);let s='',x=20;
+  upto.forEach((k,i)=>{const lab=k=='base'?'Qwen3-4B-Base':'+ '+k+' LoRA',w=k=='base'?132:100;s+=`<g class="fly" style="--x:${-20*i}px;--d:${i*.35}s">${r(x,24,w,34,k=='base'?'p':'a',0,k=='base'?'stroke:var(--line)':'')}${t(x+w/2,46,lab,'ts tc tb '+(k=='base'?'':'tw'))}</g>`;x+=w+8;});
+  s+=t(20,78,'merged into one model, then scored','ts tb in',1.6);
+  [['Belebele vi',0],['Global-MMLU vi',1]].forEach(([lab,b],g)=>{const g0=96+g*130;s+=t(20,g0,lab,'tl tb in',1.8);
+    st.forEach((k,i)=>{const y=g0+10+i*25,d=2+i*.2;s+=t(20,y+15,nm[k],'ts in'+(k==cur?' tb tA':''),d);
+      if(val[k]){const v=val[k][b];s+=r(150,y,400*v/100,20,'k gx',d,'--t:1.6s')+t(158+400*v/100,y+15,v+'%','ts tb in',d+1.4);}
+      else s+=r(150,y,400,20,k==cur?'dasha in':'dash in',d)+t(160,y+15,k==cur?'scored in this step':upto.includes(k)?'from the earlier score step':'later','ts in '+(k==cur?'tA tb':'tm'),d);});
+  });
+  return s+`<path class="lm in" style="--d:2s" d="M250 98 V330"/>`+t(254,350,'25% = guessing','ts tm in',2)+t(20,372,'same 500 questions, same order · a change under 3–4 points is noise','ts tm in',2.4);
+}
+function strip(y,parts,d){let x=parts[0][3]??15,s='';parts.forEach(([w,c,l],i)=>{s+=r(x,y,w,40,c+' gx',d+i*.5)+(l?t(x+8,y+25,l,'ts tb in '+(c=='a'?'tw':c=='q'?'tbg':''),d+i*.5+.3):'');x+=w;});return s;}
+function sDataSft(){
+  return defs+r(15,15,570,112,'p in')+t(30,38,'one Vietnamese Aya row','ts tm in')
+   +t(30,62,'inputs: Câu tục ngữ ‘Có công mài sắt, có ngày nên kim’ nghĩa là gì?','ts in',.3)
+   +t(30,86,'targets: Câu này khuyên ta kiên trì: việc khó đến đâu,','ts in',.6)+t(92,106,'cứ bền bỉ làm thì sẽ thành công.','ts in',.6)
+   +arrow(300,134,300,162,1.2)+t(312,152,'chat template, then tokens','ts tm in',1.2)
+   +strip(172,[[215,'q','user turn + “assistant”'],[235,'a','answer + <|im_end|>'.replace(/</g,'&lt;').replace(/>/g,'&gt;')],[120,'h','pad']],1.6)
+   +t(15,232,'label −100: not learned','ts tm in',2.1)+t(230,232,'learned','ts tb tA in',2.6)+t(465,232,'to 512, not learned','ts tm in',3.1)
+   +num(15,290,30000,'big',3.6,1.8,0,'')+t(130,290,'conversations at most','tl tb in',3.6)
+   +t(15,318,'duplicates removed · shuffled with seed 42 · longer than 512 tokens skipped','ts in',4.4)
+   +t(15,342,'+ your own ~/.mvi/data/sft.jsonl, if you add one','ts tm in',5);
+}
+function sDataDpo(){
+  return defs+r(430,8,155,28,'dash in')+t(507,27,'optional · your file','ts tc tb in')
+   +r(15,44,570,58,'p in',.2)+t(30,68,'prompt: Em là sinh viên năm cuối, anh chị khuyên em','ts in',.2)+t(86,88,'nên chuẩn bị gì để đi phỏng vấn?','ts in',.2)
+   +r(15,112,282,140,'oa in',.8)+t(30,136,'chosen','tl tb tA in',.8)+['Chào em! Anh chị nghĩ em nên tìm','hiểu kỹ về công ty và luyện trả lời','các câu hỏi thường gặp…'].map((l,i)=>t(30,160+i*20,l,'ts in',1+i*.2)).join('')+t(30,238,'pronouns fit: anh chị ↔ em','ts tb in',1.8)
+   +r(303,112,282,140,'p in',1.4)+t(318,136,'rejected','tl tb tm in',1.4)+['Bạn nên chuẩn bị CV. You should','also practice common interview','questions…'].map((l,i)=>t(318,160+i*20,l,'ts tm in',1.6+i*.2)).join('')+t(318,238,'wrong pronoun, English leaks in','ts tb in',2.4)
+   +t(15,290,'chosen','ts tb in',3)+strip(268,[[140,'q','',100],[200,'a',''],[145,'h','']],3)
+   +t(15,334,'rejected','ts tb in',3.6)+strip(312,[[140,'q','',100],[230,'k',''],[115,'h','']],3.6)
+   +t(15,372,'same template and masks as Phase 2 · pairs over 512 tokens skipped','ts tm in',4.8);
+}
+function sTrainDpo(){
+  const bar=(y,lab,w,c,anim,d)=>t(250,y+16,lab,'ts tm in',d)+r(330,y,w,22,c+' '+anim,d);
+  return r(20,30,200,72,'a in')+t(36,58,'policy','tl tb tw in')+t(36,82,'SFT model + new LoRA','ts tw in')
+   +r(20,130,200,72,'p in',.4)+t(36,158,'reference','tl tb in',.4)+t(36,182,'same, LoRA switched off','ts in',.4)
+   +bar(36,'chosen',160,'a','up',1)+bar(66,'rejected',90,'q','down',1)
+   +bar(136,'chosen',130,'k','in',.6)+bar(166,'rejected',120,'q','in',.6)
+   +t(500,30,'how likely, per answer','ts tm te in',.6)
+   +r(20,224,560,72,'k in',2)+t(36,252,'margin = (policy: chosen − rejected) − (reference: chosen − rejected)','tbg ts tb in',2.2)
+   +t(36,278,'loss = −log σ(0.1 × margin)  →  chosen goes up, rejected goes down','tbg ts in',2.8)
+   +t(20,326,'0.1 (β) keeps it close to the SFT model · both answers per row, so 2× the tokens','ts in',3.6)
+   +t(20,350,'needs a finished Phase 2 · resumes after blocked hours','ts tm in',4.2);
+}
+function sSamples(){
+  const ln=['Để nấu phở bò tại nhà, bạn cần:','1. Ninh xương bò 6–8 tiếng với hành, gừng nướng.','2. Thêm quế, hồi, thảo quả rang cho thơm.','3. Nêm nước mắm, muối, một chút đường phèn.','4. Trụng bánh phở, xếp thịt bò thái mỏng lên.','5. Chan nước dùng thật sôi, thêm hành, rau thơm.'];
+  return r(15,15,570,350,'p in')+t(35,44,'Results tab · sample answers · sft','tl tb in')
+   +r(330,62,235,42,'k in',.4)+t(346,89,'Cách nấu phở bò tại nhà?','tbg tl in',.4)
+   +r(35,118,440,190,'w in',1.2)+ln.map((l,i)=>t(52,146+i*27,l,'tl in'+(i?'':' tb'),1.8+i*.8)).join('')
+   +t(35,334,'12 fixed prompts · greedy · up to 256 new tokens · repetition penalty 1.1','ts tm in',.8)
+   +t(35,354,'written to Qwen3-4B-Base.samples-sft.txt for you to read','ts tm in',.8);
+}
+function sExport(){
+  return r(20,40,160,100,'p in',0,'stroke:var(--line)')+t(100,80,'Qwen3-4B-Base','tl tb tc in')+t(100,104,'fp32, on the CPU','ts tc tm in')+t(100,124,'merged · bf16','ts tc tb tA in',2.8)
+   +[['cpt LoRA','a',.8],['sft LoRA','a',1.6],['dpo, if trained','dash',2.4]].map(([l,c,d],i)=>`<g class="sink" style="--y:${-60-i*40}px;--d:${d}s">${r(30,148+i*36,140,28,c)}${t(100,167+i*36,l,'ts tc tb '+(c=='a'?'tw':'tm'))}</g>`).join('')
+   +arrow(188,90,222,90,3)+r(228,56,170,70,'k in',3.2)+t(313,84,'llama.cpp','tbg tl tb tc in',3.2)+t(313,106,'convert_hf_to_gguf.py','tbg ts tc in',3.2)
+   +arrow(404,90,436,90,4.2)
+   +`<path class="in" style="--d:4.4s" fill="var(--a)" d="M444 34 H530 L566 70 V160 H444 Z"/><path class="in" style="--d:4.4s" fill="#111" opacity=".25" d="M530 34 V70 H566 Z"/>`
+   +t(505,110,'GGUF','big tc tw in',4.4)+t(505,136,'Q8_0 · ≈4 GB','ts tc tb tw in',4.6)
+   +t(20,272,'then, on any machine:','ts tm in',5.2)+r(20,282,560,90,'k in',5.4)
+   +['$ echo "FROM ./Qwen3-4B-Base-vi-sft-q8_0.gguf" > Modelfile','$ ollama create m-vi -f Modelfile && ollama run m-vi','or:  llama-cli -m Qwen3-4B-Base-vi-sft-q8_0.gguf'].map((l,i)=>t(34,306+i*24,l.replace(/>/g,'&gt;'),'tbg mono in',5.8+i*.7)).join('');
+}
+
+const P=[['Phase 0','Setup and baseline'],['Phase 1','Continued pretraining'],['Phase 2','Instruction tuning'],['Phase 3','DPO, optional'],['Phase 4','Review and ship']];
+const S=[
+ {id:'check',ph:0,t:'Check the PC',dur:9,sc:sCheck,
+  in:'A Linux PC with SSH, the NVIDIA driver, cron, curl and git.',
+  does:'Reads the OS, CPU cores, RAM and free disk in ~/.mvi, lists every GPU from nvidia-smi, checks the tools and whether huggingface.co answers. Warns when less than 60 GB is free, about what a 4B run needs.',
+  out:'A pass or fail report, with the fix for each problem. Changes nothing.',
+  log:['== GPU','index, name, driver_version, memory.total','0, Quadro M6000 24GB, 535.xx, 24576 MiB','1, Quadro M6000 24GB, 535.xx, 24576 MiB','== Tools','curl ok','git ok','crontab ok','== Internet','huggingface.co ok','All good.']},
+ {id:'setup',ph:0,t:'Install training environment',dur:9,sc:sSetup,
+  in:'A PC that passed the check, and internet.',
+  does:'Installs uv, then Python 3.11 into ~/.mvi/venv, PyTorch 2.7.1 built for CUDA 12.6 (the newest line that still runs on Maxwell and Pascal cards), transformers, peft and datasets. Then it multiplies a matrix on every GPU to prove CUDA works.',
+  out:'A ready environment in ~/.mvi, about 5 GB, installed without sudo.',
+  log:['== Installing uv','== Python 3.11','== PyTorch 2.7.1 + CUDA 12.6 (this build still supports Maxwell and Pascal)','== Training libraries','== Checking CUDA','GPU 0: Quadro M6000 24GB works','GPU 1: Quadro M6000 24GB works','Environment ready.']},
+ {id:'smoke',ph:0,t:'Smoke test + speed',dur:9,sc:sSmoke,
+  in:'The chosen model, Qwen/Qwen3-4B-Base, and every GPU.',
+  does:'Starts one training process per GPU, puts LoRA on the model and trains 5 steps on random tokens. The GPUs share gradients over gloo when NCCL fails, as it does with driver 535. Gradient checkpointing turns itself on when the weights take more than a third of a card.',
+  out:'Tokens per second and peak VRAM per GPU, so you know the model fits. Saves nothing.',
+  log:['GPU sync gloo, gradient checkpointing on','step 1/5  …','step 5/5  …  250 tokens/s','Peak VRAM per GPU: 16.8 GB','Smoke test passed.']},
+ {id:'eval_base',ph:0,t:'Baseline score',dur:9,sc:sEval,
+  in:'The untouched model and two Vietnamese multiple-choice tests: Belebele (reading) and Global-MMLU (knowledge).',
+  does:'Shuffles each test with seed 42 and keeps 500 questions. Each one is written as the question, options A to D and “Đáp án:”. The model’s chance of answering “ A”, “ B”, “ C” or “ D” next is compared, and the highest counts as its answer.',
+  out:'The line to beat: Belebele vi 81.6%, Global-MMLU vi 54.2%, saved as Qwen3-4B-Base.score-base.json.',
+  log:['Belebele vi: 50/500  accuracy so far …','Belebele vi: 500/500  accuracy so far 81.6%','Global-MMLU vi: 50/500  accuracy so far …','Global-MMLU vi: 500/500  accuracy so far 54.2%']},
+ {id:'data_cpt',ph:1,t:'Prepare Vietnamese text',dur:10,sc:sDataCpt,
+  in:'Text streamed from Hugging Face, and the token budget from your settings: 100M tokens for the 4B profile.',
+  does:'Takes 75% from FineWeb2 Vietnamese and 10% from Vietnamese Wikipedia, plus 10% English and 5% code so the model keeps what it knew. Drops texts under 200 or over 100,000 characters and any text already seen, turns the rest into tokens, joins documents with an end-of-text token and cuts rows of 512 tokens.',
+  out:'cpt/data.npz: 195,312 rows of 512 tokens.',
+  log:['== FineWeb2 Vietnamese: collecting 75.0M tokens','   7.5M / 75.0M','   …','== Wikipedia Vietnamese: collecting 10.0M tokens','== English: collecting 10.0M tokens','== Code: collecting 5.0M tokens','Saved 195,312 sequences of 512 tokens (100.0M tokens).']},
+ {id:'train_cpt',ph:1,t:'Continued pretraining',dur:10,sc:sTrainCpt,
+  in:'cpt/data.npz and the base model.',
+  does:'Freezes the 4B base weights (fp32, which old cards handle best) and trains small LoRA matrices, rank 16, beside every linear layer. A step reads 32 rows (1 per GPU × 16 accumulated × 2 GPUs), 16,384 tokens, so 100M tokens is about 6,100 steps. Learning rate 1e-4 warms up, then falls along a cosine to a tenth. It saves a checkpoint every 15 minutes and before blocked hours, then carries on from the same step.',
+  out:'cpt/adapter: the Vietnamese LoRA. At ≈175 tokens/s a 100M-token run takes about 6–7 days of run time.',
+  log:['GPU sync gloo, gradient checkpointing on','step 1272/6103  loss …','Paused at step 1272/6103. Checkpoint saved.','… blocked hours …','step 1273/6103  loss 2.280  175 tokens/s  ~125.6 h of run time left','step 1274/6103  loss 2.360  …','…','Done. Adapter saved to …/cpt/adapter']},
+ {id:'eval_cpt',ph:1,t:'Score after pretraining',dur:7,sc:()=>sEvalCmp('cpt'),
+  in:'The base model and the Phase 1 adapter.',
+  does:'Merges the adapter into the base, then asks the same 500 + 500 questions in the same order, so any change comes from the training.',
+  out:'score-cpt.json and a new row in the Results tab. With 500 questions, a change under 3–4 points is noise.',
+  log:['merging …/cpt/adapter','Belebele vi: 50/500  accuracy so far …','…','Global-MMLU vi: 500/500  accuracy so far …']},
+ {id:'data_sft',ph:2,t:'Prepare conversations',dur:8,sc:sDataSft,
+  in:'The Vietnamese rows of the Aya dataset, plus ~/.mvi/data/sft.jsonl if you add one, a {"prompt", "response"} per line.',
+  does:'Removes duplicate pairs, shuffles, wraps each in the chat template and keeps up to 30,000 that fit in 512 tokens. The prompt and the padding get the label −100, so the model learns to answer, not to ask.',
+  out:'sft/data.npz: token ids and labels.',
+  log:['… Vietnamese rows from Aya','Saved … conversations (… skipped as longer than 512 tokens).']},
+ {id:'train_sft',ph:2,t:'Instruction tuning',dur:9,sc:sTrainSft,
+  in:'sft/data.npz, the base model and the Phase 1 adapter, if it was trained.',
+  does:'Merges Phase 1 into the base, then trains a fresh LoRA the same way, with the loss counted only on answer tokens. Pauses and resumes like Phase 1.',
+  out:'sft/adapter: the model now follows instructions in Vietnamese.',
+  log:['merging …/cpt/adapter','GPU sync gloo, gradient checkpointing on','step 1/…  loss …','…','Done. Adapter saved to …/sft/adapter']},
+ {id:'eval_sft',ph:2,t:'Score after SFT',dur:7,sc:()=>sEvalCmp('sft'),
+  in:'The base model with the Phase 1 and Phase 2 adapters.',
+  does:'Merges both adapters, then asks the same questions again.',
+  out:'score-sft.json, compared with the baseline and Phase 1.',
+  log:['merging …/cpt/adapter','merging …/sft/adapter','Belebele vi: 500/500  accuracy so far …','Global-MMLU vi: 500/500  accuracy so far …']},
+ {id:'data_dpo',ph:3,t:'Prepare preference pairs',opt:1,dur:8,sc:sDataDpo,
+  in:'Your own ~/.mvi/data/dpo.jsonl: a {"prompt", "chosen", "rejected"} per line, for example on tone, pronouns (anh, chị, em, bạn) or English slipping in.',
+  does:'Encodes the chosen and the rejected answer with the same template and masks as Phase 2, and skips pairs that don’t fit in 512 tokens.',
+  out:'dpo/data.npz with both answers of every pair.',
+  log:['Saved … pairs (… skipped as too long).']},
+ {id:'train_dpo',ph:3,t:'DPO training',opt:1,dur:9,sc:sTrainDpo,
+  in:'dpo/data.npz and a finished Phase 2.',
+  does:'Merges Phases 1 and 2 into the base and adds a new LoRA. For each pair it measures how likely both answers are twice: with the LoRA (the policy) and with it switched off (the reference, the SFT model). The loss rewards the policy for preferring the chosen answer more than the reference does.',
+  out:'dpo/adapter: the same model, nudged toward the answers you prefer.',
+  log:['merging …/cpt/adapter','merging …/sft/adapter','step 1/…  loss 0.693  …','…','Done. Adapter saved to …/dpo/adapter']},
+ {id:'eval_dpo',ph:3,t:'Score after DPO',opt:1,dur:7,sc:()=>sEvalCmp('dpo'),
+  in:'The base model with all three adapters.',
+  does:'Same questions, to check DPO didn’t cost knowledge or reading.',
+  out:'score-dpo.json.',
+  log:['merging …/cpt/adapter','merging …/sft/adapter','merging …/dpo/adapter','Belebele vi: 500/500  accuracy so far …']},
+ {id:'samples',ph:4,t:'Sample answers',dur:9,sc:sSamples,
+  in:'The newest trained stage.',
+  does:'Answers 12 fixed Vietnamese prompts: Hà Nội, a leave email, machine learning for a grade-8 student, phở, dành or giành, salt in the Mekong delta, advice using anh chị and em, a translation, a 20% discount, a Python palindrome, a lục bát poem and a proverb. No randomness, so runs compare fairly.',
+  out:'A text file in the Results tab, for you to read: the check no benchmark can do.',
+  log:['merging …/cpt/adapter','merging …/sft/adapter','Q: Cách nấu phở bò tại nhà?','A: Để nấu phở bò tại nhà, bạn cần: …','… 12 prompts','Saved …/Qwen3-4B-Base.samples-sft.txt']},
+ {id:'export',ph:4,t:'Export GGUF',dur:10,sc:sExport,
+  in:'The base model and every finished adapter.',
+  does:'On the CPU, loads the base in fp32, merges each adapter in order (cpt, sft, then dpo if trained), saves it in bf16, fetches llama.cpp and converts the result to Q8_0. The temporary bf16 copy is deleted.',
+  out:'~/.mvi/work/export/Qwen3-4B-Base-vi-sft-q8_0.gguf, about 4 GB, ready for Ollama or llama.cpp.',
+  log:['Merging Qwen3-4B-Base up to sft','merging …/cpt/adapter','merging …/sft/adapter','Converting to GGUF','Done: …/export/Qwen3-4B-Base-vi-sft-q8_0.gguf (4.0 GB)']}
+];
+
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const slug=s=>s.id.replace(/_/g,'-');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+$('railin').innerHTML=P.map((p,pi)=>`<div class="grp"><span>${p[0]}: ${p[1]}</span><div>${S.map((s,i)=>s.ph==pi?`<button type="button" data-i="${i}" class="${s.opt?'opt':''}">${s.t}</button>`:'').join('')}</div></div>`).join('');
+$('cols').innerHTML=P.map((p,pi)=>`<div><h3>${p[0]}: ${p[1]}</h3>${S.map((s,i)=>s.ph==pi?`<button type="button" data-i="${i}"><b>${s.t}</b><small>${esc(s.out)}</small></button>`:'').join('')}</div>`).join('');
+
+let cur=0,el=0,last=0,playing=!reduce,nums=[];
+function show(i,scroll){
+  cur=(i+S.length)%S.length;el=0;const s=S[cur];
+  document.querySelectorAll('#railin button').forEach(b=>b.setAttribute('aria-current',+b.dataset.i===cur));
+  const rb=document.querySelector(`#railin button[data-i="${cur}"]`);rb.scrollIntoView({block:'nearest',inline:'nearest'});
+  $('ph').textContent=P[s.ph][0]+': '+P[s.ph][1];$('title').textContent=s.t;
+  $('tagbox').innerHTML=s.opt?'<span id="tag">Optional</span>':'';
+  $('in').textContent=s.in;$('does').textContent=s.does;$('out').textContent=s.out;
+  const n=s.log.length;$('log').innerHTML=s.log.map((l,k)=>`<div style="--d:${(.4+k*(s.dur-2)/Math.max(1,n-1)).toFixed(2)}s">${esc(l)}</div>`).join('');
+  $('scene').innerHTML=s.sc();
+  nums=[...$('scene').querySelectorAll('[data-to]')].map(e=>({e,to:+e.dataset.to,d:+e.dataset.d,dur:+e.dataset.dur,dec:+e.dataset.dec,suf:e.dataset.suf}));
+  if(reduce)nums.forEach(fmt(1));
+  if(history.replaceState)history.replaceState(null,'','#'+slug(s));
+  window.claude?.hot?.snapshot?.(()=>({cur}));
+  if(scroll)$('stage').scrollIntoView({behavior:reduce?'auto':'smooth'});
+}
+const fmt=p=>n=>{n.e.textContent=(n.to*p).toLocaleString('en-US',{minimumFractionDigits:n.dec,maximumFractionDigits:n.dec})+n.suf};
+function setPlay(v){playing=v;$('stage').classList.toggle('paused',!v);$('play').textContent=v?'Pause':(cur==S.length-1&&el/1000>=S[cur].dur?'Play again':'Play');}
+function frame(ts){
+  const dt=last?ts-last:0;last=ts;
+  if(playing){el+=dt;const s=S[cur];
+    nums.forEach(n=>{const p=Math.min(1,Math.max(0,(el/1000-n.d)/n.dur));fmt(1-(1-p)**3)(n)});
+    if(el/1000>=s.dur){if(cur<S.length-1)show(cur+1);else setPlay(false);}}
+  $('bar').style.width=Math.min(100,el/10/S[cur].dur)+'%';
+  requestAnimationFrame(frame);
+}
+$('prev').onclick=()=>show(cur-1);
+$('next').onclick=()=>show(cur+1);
+$('play').onclick=()=>{if(!playing&&cur==S.length-1&&el/1000>=S[cur].dur)show(0);setPlay(!playing)};
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)show(+b.dataset.i,!!b.closest('#cols'))});
+document.addEventListener('keydown',e=>{if(e.key=='ArrowRight')show(cur+1);else if(e.key=='ArrowLeft')show(cur-1);else if(e.key==' '&&e.target==document.body){e.preventDefault();$('play').click();}});
+function start(d){
+  const h=location.hash.slice(1),hi=S.findIndex(s=>slug(s)==h);
+  show(hi>=0?hi:(d&&Number.isInteger(d.cur)?d.cur:0));setPlay(playing);requestAnimationFrame(frame);
+}
+addEventListener('hashchange',()=>{const k=S.findIndex(s=>slug(s)==location.hash.slice(1));if(k>=0&&k!=cur)show(k)});
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
