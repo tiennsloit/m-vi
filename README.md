@@ -6,6 +6,8 @@ Plan: https://github.com/tiennsloit/m-vi/issues/1
 
 **How the pipeline works, step by step:** [animated walkthrough](https://tiennsloit.github.io/m-vi/pipeline-animation.html), from checking the PC to exporting the GGUF. Source: [`docs/pipeline-animation.html`](docs/pipeline-animation.html), served by GitHub Pages.
 
+**Videos:** [m-vi in 52 seconds](https://videos.getmarsic.cc/v/m-vi/m-vi-promo.mp4) and [the two prompts that made it](https://videos.getmarsic.cc/v/m-vi/m-vi-two-prompts.mp4), a replay of the Claude Code session. Sources: [`marketing/`](marketing/).
+
 ## Install
 
 Download from [Releases](https://github.com/tiennsloit/m-vi/releases):
