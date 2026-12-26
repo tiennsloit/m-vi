@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 .DS_Store
 .claude-memory/
+# the rendered video lives on R2, not in git
+marketing/*.mp4
