@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>m-vi: the four phases, step by step</title>
+<style>html,body{margin:0;background:#000}canvas{display:block;width:100vw}</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// The detailed video for presentations. Every frame is a pure function of time: frame(t). render.mjs steps t; opening the file plays it (no sound).
+// Facts come from remote/steps/*.py and the run on PC 1. Example texts and odds are labelled as examples on screen.
+const RUN={date:'27 Dec 2026',step:3907,steps:6103,pauses:[1272, 1684, 1837, 2118, 2605, 2703, 2800, 3081, 3162, 3454, 3714],loss:[2.31, 2.278, 2.264, 2.265, 2.304, 2.291, 2.251, 2.247, 2.312, 2.296, 2.279, 2.246, 2.279, 2.303, 2.246, 2.26, 2.275, 2.281, 2.269, 2.245, 2.24, 2.273, 2.267, 2.289, 2.276, 2.272, 2.295, 2.279, 2.271, 2.277, 2.271, 2.289, 2.27, 2.254, 2.257, 2.239, 2.247, 2.239, 2.262, 2.252, 2.281, 2.266, 2.238, 2.244, 2.272, 2.242, 2.233, 2.235, 2.275, 2.272, 2.258, 2.248, 2.238, 2.282, 2.23, 2.265, 2.234, 2.245, 2.238, 2.251, 2.256, 2.231, 2.257, 2.248, 2.232, 2.25, 2.249, 2.25, 2.279, 2.22, 2.256, 2.226, 2.207, 2.221, 2.246, 2.234, 2.282, 2.238]};
+const W=1920,H=1080,cv=document.getElementById('c'),g=cv.getContext('2d');
+const C={bg:'#07080c',panel:'#15171c',line:'#2b303b',ink:'#f5f6f8',mute:'#9aa1ad',dim:'#6a7181',a:'#6366f1',af:'#a5b4fc',v:'#a99cf0'};
+const FONT='-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,system-ui,sans-serif',MONO='"SF Mono",ui-monospace,Menlo,monospace';
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),mix=(a,b,p)=>a+(b-a)*p,lin=(t,s,d)=>cl((t-s)/d),out=(t,s,d)=>1-(1-lin(t,s,d))**4,io=(t,s,d)=>{const p=lin(t,s,d);return cl(p*p*(3-2*p))};
+const back=(t,s,d)=>{const p=lin(t,s,d)-1;return p<=-1?0:1+2.4*p*p*p+1.4*p*p},hit=(t,s,k=6)=>t<s?0:Math.exp(-(t-s)*k);
+const rnd=i=>{const x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)},nf=n=>Math.round(n).toLocaleString('en-US');
+function A(a,f){if(a<=.002)return;g.save();g.globalAlpha*=cl(a);f();g.restore()}
+function rr(x,y,w,h,r,fill,stroke,lw=2){g.beginPath();g.roundRect(x,y,Math.max(0,w),Math.max(0,h),r);if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.lineWidth=lw;g.stroke()}}
+function setF(size,o){g.font=`${o.w||600} ${size}px ${o.mono?MONO:FONT}`;g.letterSpacing=(!o.mono&&size>60?-size*.025:0)+'px'}
+function T(s,x,y,size,o={}){setF(size,o);g.textAlign=o.al||'left';g.textBaseline='alphabetic';g.fillStyle=o.c||C.ink;g.fillText(s,x,y);const w=g.measureText(s).width;g.letterSpacing='0px';return w}
+function mw(s,size,o={}){setF(size,o);const r=g.measureText(s).width;g.letterSpacing='0px';return r}
+function wrap(s,size,max,o={}){const L=[];let c='';for(const w of s.split(' ')){const n=c?c+' '+w:w;if(c&&mw(n,size,o)>max){L.push(c);c=w}else c=n}L.push(c);return L}
+function glow(x,y,r,c,a){if(a<=0||r<=0)return;g.save();g.globalCompositeOperation='lighter';g.globalAlpha*=cl(a);const q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,c);q.addColorStop(.45,c+'55');q.addColorStop(1,c+'00');g.fillStyle=q;g.fillRect(x-r,y-r,2*r,2*r);g.restore()}
+function head(s,x,y,size,t,o={}){const O={w:700},ws=s.split(' '),sp=mw(' ',size,O),wd=ws.map(w=>mw(w,size,O)),tot=wd.reduce((a,b)=>a+b,0)+sp*(ws.length-1);let cx=o.al==='center'?x-tot/2:x;
+  ws.forEach((w,i)=>{const p=out(t,i*.07,.7);A(p,()=>{if(p<.93)g.filter=`blur(${((1-p)*12).toFixed(1)}px)`;T(w,cx,y+(1-p)*50,size,{w:700,c:o.c})});cx+=wd[i]+sp})}
+function sub(s,x,y,t,o={}){const p=out(t,0,.7);A(p,()=>T(s,x,y+(1-p)*20,o.size||36,{w:o.w||400,c:o.c||C.mute,al:o.al}))}
+function HL(a,b,t){head(a,110,152,78,t-.1);sub(b,112,214,t-.6)}
+function tick(x,y,s,p,c='#fff'){if(p<=0)return;g.save();g.strokeStyle=c;g.lineWidth=s*.22;g.lineCap=g.lineJoin='round';g.setLineDash([s*3]);g.lineDashOffset=s*3*(1-p);g.beginPath();g.moveTo(x-s*.6,y);g.lineTo(x-s*.12,y+s*.45);g.lineTo(x+s*.65,y-s*.5);g.stroke();g.restore()}
+function arrow(x1,y1,x2,y2,p,c=C.af,lw=5){if(p<=0)return;const x=mix(x1,x2,p),y=mix(y1,y2,p),a=Math.atan2(y2-y1,x2-x1);g.save();g.strokeStyle=c;g.lineWidth=lw;g.lineCap=g.lineJoin='round';g.beginPath();g.moveTo(x1,y1);g.lineTo(x,y);g.moveTo(x-18*Math.cos(a-.55),y-18*Math.sin(a-.55));g.lineTo(x,y);g.lineTo(x-18*Math.cos(a+.55),y-18*Math.sin(a+.55));g.stroke();g.restore()}
+function note(s,t,at=1){A(io(t,at,.6),()=>T(s,W-110,925,26,{w:400,c:C.dim,al:'right'}))}
+function chip(s,x,y,size,o={}){const w=mw(s,size,o)+size*1.1;rr(x,y-size*1.15,w,size*1.7,size*.5,o.bg||'#1c1f28',o.st);T(s,x+size*.55,y,size,o);return w}
+function iso(cx,cy,w,h,col,lit=0){const pt=(a,b,z)=>[cx+(a-b)*.866*w,cy+(a+b-1)*.5*w-z],f=(ps,c)=>{g.beginPath();ps.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.closePath();g.fillStyle=c;g.fill();g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=1.5;g.stroke()};
+  const top=[pt(0,0,h),pt(1,0,h),pt(1,1,h),pt(0,1,h)];f(top,col[0]);f([pt(0,1,h),pt(1,1,h),pt(1,1,0),pt(0,1,0)],col[1]);f([pt(1,0,h),pt(1,1,h),pt(1,1,0),pt(1,0,0)],col[2]);if(lit>0)A(lit,()=>f(top,'#e0e7ff'))}
+const GREY=['#343947','#20242e','#161920'],IND=['#8184ff','#5a5df0','#4540cf'],VIO=['#c0b6ff','#9385ea','#7566cc'],PALE=['#e3e7ff','#b4bdf0','#929dd8'];
+
+/* ---------- background ---------- */
+const GL=[...'ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ'];
+const P=Array.from({length:230},(_,i)=>({x:(rnd(i)-.5)*3600,y:(rnd(i+900)-.5)*2200,z:rnd(i+1800)*2000,ch:GL[i%GL.length],s:rnd(i+77)}));
+const vg=g.createRadialGradient(W/2,H/2,520,W/2,H/2,1150);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.55)');
+function bg(t,big){
+  g.fillStyle=C.bg;g.fillRect(0,0,W,H);glow(W*(.2+.06*Math.sin(t*.17)),H*.15,1000,'#4f46e5',.24+.12*big);glow(W*(.85+.05*Math.cos(t*.14)),H*.9,900,'#7c3aed',.16+.1*big);
+  const d=FLY.reduce((a,c)=>a+1000*io(t,c-.6,1.3),t*40);
+  g.textAlign='center';g.textBaseline='middle';
+  for(const p of P){const z=((p.z-d)%2000+2000)%2000+60,f=760/z,x=W/2+p.x*f,y=H/2+p.y*f;if(x<-200||x>W+200||y<-200||y>H+200)continue;const a=cl((2060-z)/700)*cl((z-60)/170)*(.09+.36*big);if(a<.01)continue;
+    g.globalAlpha=a;g.fillStyle=p.s>.7?C.af:p.s>.3?C.a:'#5b6072';g.font=`600 ${cl(34*f,5,190)}px ${FONT}`;g.fillText(p.ch,x,y)}
+  g.globalAlpha=1;g.fillStyle=vg;g.fillRect(0,0,W,H)}
+
+/* ---------- opening ---------- */
+function sTitle(t){glow(W/2,520,900,C.a,.3);head('How a model learns Vietnamese',W/2,520,124,t-.4,{al:'center'});sub('The four phases of m-vi, step by step',W/2,620,t-1.6,{al:'center',size:50,c:C.af})}
+const PH=[['Continued pretraining','It reads.','Vietnamese text, 100 million tokens'],['Instruction tuning','It learns to answer.','Questions with good answers'],['Preference tuning','It learns which answer is better.','Pairs of answers. Optional.'],['Review and ship','People read it. Then it ships.','One file that runs on your computer']];
+function sMap(t){
+  HL('One base model, four phases','Each phase starts from what the one before it learned.',t);
+  const y=560,x0=190,p=io(t,1,5.6);g.lineCap='round';g.strokeStyle='#23262f';g.lineWidth=8;g.beginPath();g.moveTo(x0,y);g.lineTo(1660,y);g.stroke();g.strokeStyle=C.a;g.beginPath();g.moveTo(x0,y);g.lineTo(mix(x0,1660,p),y);g.stroke();g.lineCap='butt';glow(mix(x0,1660,p),y,90,C.af,.8*(1-io(t,6.8,.6)));
+  A(out(t,.5,.6),()=>{g.fillStyle='#2a2e3a';g.beginPath();g.arc(x0,y,62,0,7);g.fill();g.strokeStyle='#59617a';g.lineWidth=3;g.stroke();T('Base',x0,y+11,32,{al:'center',w:700});T('Qwen3-4B',x0,y+120,30,{al:'center',c:C.mute,w:400})});
+  PH.forEach((h,i)=>{const x=520+i*380,s=1+(x-x0)/(1660-x0)*4.3,q=back(t,s,.6);if(q<=0)return;glow(x,y,200,i===2?C.v:C.a,.35+hit(t,s,2)*.6);g.save();g.translate(x,y);g.scale(q,q);g.beginPath();g.arc(0,0,74,0,7);g.fillStyle=i===2?'#2a2548':C.a;g.fill();if(i===2){g.setLineDash([14,10]);g.strokeStyle=C.v;g.lineWidth=4;g.stroke()}T(String(i+1),0,28,80,{al:'center',w:700});g.restore();
+    A(out(t,s+.2,.6),()=>{T(h[0],x,y-130,32,{al:'center',w:700});wrap(h[1],36,330,{w:700}).forEach((l,k)=>T(l,x,y+145+k*44,36,{al:'center',w:700,c:C.af}));wrap(h[2],28,300,{w:400}).forEach((l,k)=>T(l,x,y+245+k*38,28,{al:'center',w:400,c:C.mute}))})})}
+function ring(cx,cy,r,v,t,name,desc,c){const p=io(t,0,1.6);g.lineCap='round';g.lineWidth=30;g.strokeStyle='#1c1f29';g.beginPath();g.arc(cx,cy,r,0,6.2832);g.stroke();g.save();g.shadowColor=c;g.shadowBlur=36;g.strokeStyle=c;g.beginPath();g.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+6.2832*v/100*p+.001);g.stroke();g.restore();
+  g.lineCap='butt';A(io(t,.8,.5),()=>{g.strokeStyle='#fff';g.lineWidth=4;g.beginPath();g.moveTo(cx+r-22,cy);g.lineTo(cx+r+22,cy);g.stroke();T('25% guessing',cx+r+34,cy+9,26,{w:400,c:C.mute})});
+  T((v*p).toFixed(1)+'%',cx,cy+30,92,{w:700,al:'center'});T(name,cx,cy+r+84,40,{al:'center',w:700});T(desc,cx,cy+r+130,32,{al:'center',w:400,c:C.mute})}
+function sBase(t){HL('First, we measured the starting point','The untouched model answers 1,000 Vietnamese exam questions.',t);A(out(t,.8,.5),()=>ring(560,520,190,81.6,t-.9,'Belebele vi','reading comprehension, 500 questions',C.a));A(out(t,1.2,.5),()=>ring(1290,520,190,54.2,t-1.3,'Global-MMLU vi','general knowledge, 500 questions',C.v));note('Measured 18 Dec 2026 on our own PC',t,2.4)}
+
+/* ---------- phase cards ---------- */
+const STEPS=[['Prepare text','Train','Score'],['Prepare chats','Train','Score'],['Prepare pairs','Train','Score'],['Read answers','Merge','Export']];
+const card=i=>t=>{const p=out(t,0,1),c=i===2?C.v:C.a;glow(480,540,760,c,.45*p+hit(t,0,2)*.4);A(p,()=>{const gr=g.createLinearGradient(0,250,0,820);gr.addColorStop(0,'#fff');gr.addColorStop(1,c);T(String(i+1),480,790+(1-p)*120,720,{w:800,al:'center',c:gr})});
+  sub('Phase '+(i+1)+(i===2?', optional':''),860,390,t-.2,{size:44,c:C.af,w:600});head(PH[i][0],856,500,92,t-.3);sub(PH[i][1],860,590,t-.8,{size:52});
+  STEPS[i].forEach((s,k)=>{const q=out(t,1.1+k*.18,.5);A(q,()=>{const x=860+k*305;rr(x,670+(1-q)*30,280,84,42,'#181b27',c);T(s,x+140,724+(1-q)*30,34,{al:'center'})})})};
+
+/* ---------- phase 1 ---------- */
+const WD='phở sông Hồng tiếng Việt quê hương mùa thu học sinh cà phê biển đảo ruộng lúa bánh mì thành phố con đường ngày mai gia đình'.split(' ');
+const SRC=[['Vietnamese web pages','FineWeb2',75,'everyday language'],['Vietnamese Wikipedia','',10,'facts and places'],['English','FineWeb-Edu',10,'so it keeps its English'],['Code','',5,'so it keeps its logic']];
+function sSources(t){
+  HL('What it reads','100 million tokens, from four open sources.',t);let y=290;
+  SRC.forEach(([n,s,v,why],i)=>{const h=i?[0,104,104,84][i]:240,p=out(t,.7+i*.45,.7),w=1080*io(t,.9+i*.45,1.1)*(v/75);A(p,()=>{const c=i<2?C.a:'#3a3f52';rr(110,y,1080,h,20,'#101218');const gr=g.createLinearGradient(110,0,1190,0);gr.addColorStop(0,i<2?'#4f46e5':'#333849');gr.addColorStop(1,i<2?'#8184ff':'#4a5068');rr(110,y,Math.max(40,w),h,20,gr);
+      g.save();g.beginPath();g.roundRect(110,y,Math.max(40,w),h,20);g.clip();if(!i)for(let k=0;k<25;k++){const row=k%5,x=1190-((k/5|0)*190+rnd(row)*160+t*(16+row*5))%950+60;A(.5*cl((x-440)/160),()=>T(WD[k%WD.length],x,y+46+row*44,30,{w:500,c:'#e0e7ff'}))}g.restore();
+      T(v+'%',i?Math.max(110+w+26,300):150,y+(i?h/2+20:h/2+44),i?56:128,{w:700});
+      T(n,1240,y+h/2+(i===3?-2:-6),38,{w:700});T((s?s+', ':'')+why,1240,y+h/2+38,30,{w:400,c:C.mute})});y+=h+18});
+}
+function sFilter(t){
+  HL('Bad text is thrown out','Every page goes through the same three checks.',t);const gx=980,gy=500;
+  g.fillStyle='#1b1e27';g.fillRect(0,gy+118,W,6);
+  const bad={2:0,5:2,7:1,10:2,12:0};
+  for(let i=0;i<16;i++){const x0=gx-(i*.5+1.0-t)*620,b=bad[i];let x=x0,y=gy,a=1,rot=0;if(x0<-200)continue;const dt=(x0-gx)/620;
+    if(b!==undefined&&dt>0){const tx=[430,980,1530][b];x=mix(gx,tx,out(dt,0,.9));y=gy+cl(dt/.75)**2*330;rot=(b-1)*dt*.6+dt*.25;a=1-io(dt,.55,.3)}if(x>W+200)continue;
+    A(a*(b!==undefined&&dt>0?.8:1),()=>{g.save();g.translate(x,y);g.rotate(rot);const sh=b===0,lg=b===1,ok=b===undefined&&dt>0,w=170,h=sh?92:lg?236:210;g.translate(0,sh?64:lg?-8:0);rr(-w/2,-h/2,w,h,14,ok?'#1b1d36':C.panel,ok?C.a:C.line,3);for(let k=0;k<(sh?2:lg?9:7);k++)rr(-w/2+20,-h/2+22+k*(lg?23:26),(w-40)*(.55+.45*rnd((b===2?i-1:i)*9+k)),9,4,ok?C.af:'#4a5063');if(ok)tick(w/2-10,-h/2+8,22,out(dt,.02,.3),'#fff');g.restore()})}
+  glow(gx,gy,200,C.a,.5);rr(gx-16,gy-165,32,290,16,'#22264a',C.af,4);const sy=gy-140+((t*1.6)%1)*240;glow(gx,sy,90,C.af,.9);
+  ['Too short|under 200 characters','Too long|over 100,000 characters','Seen before|the same text twice'].forEach((s,i)=>{const [a,b]=s.split('|'),p=out(t,1+i*.3,.6),x=[430,980,1530][i];A(p,()=>{rr(x-240,745,480,140,24,'#101218',C.line);T(a,x,805,40,{al:'center',w:700});T(b,x,852,30,{al:'center',w:400,c:C.mute})})});
+}
+const PC=['Ph','ở',' là',' món',' ăn',' truyền',' thống',' của',' Việt',' Nam','.'];
+function sRows(t){
+  HL('Text becomes tokens, tokens become rows','A token is a word or a piece of one. Each row holds 512 of them.',t);
+  const sh=io(t,4.6,1.1);
+  A(1-lin(t,4.5,.4),()=>{A(out(t,.7,.5),()=>T('Phở là món ăn truyền thống của Việt Nam.',W/2,330,52,{al:'center',w:500}));let ws=PC.map(p=>mw(p.trim(),36,{w:600})+34),tot=ws.reduce((a,b)=>a+b+10,-10),x=W/2-tot/2;PC.forEach((p,i)=>{const q=back(t,1.3+i*.09,.4);if(q>0){g.save();g.translate(x+ws[i]/2,414);g.scale(q,q);rr(-ws[i]/2,-36,ws[i],64,14,i%2?'#1d2040':'#262a55',C.a);T(p.trim(),0,8,36,{al:'center'});g.restore()}x+=ws[i]+10})});
+  const cols=64,cw=mix(25,3.4,sh),ch=mix(44,6,sh),gw=cols*cw,x0=mix(W/2-gw/2,110,sh),y0=mix(500,290,sh),n=512*io(t,2.2,2.2);
+  if(sh>0){const tw=226,th=56,N=8*11,vis=Math.floor(N*io(t,5.2,2.2));for(let i=0;i<vis;i++){const X=110+(i%8)*212,Y=290+(i/8|0)*56;A(sh,()=>{rr(X,Y,200,46,8,'#23264d');rr(X,Y,200*(.3+.65*rnd(i)),46,8,'#4a47c9');rr(X+200*(.3+.65*rnd(i)),Y,5,46,2,'#fff')})}}
+  A(1-sh*.95,()=>{for(let i=0;i<512;i++){const on=cl(n-i),e=[91,203,287,430].includes(i);g.globalAlpha=(1-sh*.95)*(.18+.82*on);rr(x0+(i%cols)*cw,y0+(i/cols|0)*ch,cw-3*(1-sh)-.5,ch-6*(1-sh)-.5,4*(1-sh),on>0?(e?'#fff':rnd(i)>.5?C.a:'#4a47c9'):'#2a2e3a')}});
+  A(io(t,2.2,.5)*(1-sh),()=>{T('one row: '+nf(n)+' tokens',(W-gw)/2,905,34,{c:C.af});rr(1190,882,20,26,4,'#fff');T('end of a document',1226,905,30,{w:400,c:C.mute})});
+  A(io(t,5.2,.5)*sh,()=>{const s=nf(195315*io(t,5.2,2.4));rr(W/2-430,480,860,230,36,'rgba(9,10,16,.93)',C.a,3);T(s,W/2,602,140,{al:'center',w:700});T('rows, each read exactly once',W/2,670,38,{al:'center',w:400,c:C.af})});
+}
+const GU=[{pre:'Hà Nội là thủ',o:[['đô',.91],['tướng',.04],['phủ',.02]],k:0,m:'Right. Small correction.'},{pre:'Hà Nội là thủ đô của',o:[['Việt',.78],['nước',.13],['cả',.04]],k:0,m:'Right. Small correction.'},{pre:'Thu Hà Nội thơm mùi hoa',o:[['hồng',.34],['cúc',.24],['sữa',.12]],k:2,m:'Surprised. Bigger correction.'}];
+function sGuess(t){
+  HL('How reading becomes learning','Hide the next word. Guess it. Check. Adjust. Then do it again.',t);
+  const u=Math.max(0,t-1),i=Math.min(2,Math.floor(u/3.4)),q=u-i*3.4,G=GU[i],pn=out(q,0,.5),rv=io(q,1.5,.35),adj=io(q,2.1,.7);
+  A(pn*io(t,.9,.3),()=>{rr(110,300,1700,150,30,C.panel,C.line);const w=T(G.pre,160,395,60,{w:600}),bx=160+w+22,ans=G.o[G.k][0],bw=mw(ans,60)+50;rr(bx,325,bw,100,20,rv>0?C.a:'#0c0d12',C.af,3);if(rv>0)A(rv,()=>T(ans,bx+25,395,60,{c:'#fff'}));else T('?',bx+bw/2,395,60,{al:'center',c:C.af});if(rv>0)glow(bx+bw/2,375,260,C.a,hit(q,1.5,3)*.8);
+    T('its guesses',160,530,32,{w:400,c:C.mute});
+    G.o.forEach(([w2,p],k)=>{const y=560+k*92,ok=k===G.k,pp=mix(p,ok?p+(1-p)*(i===2?.22:.04):p*(i===2?.85:.8),adj),L=720*pp*out(q,.4+k*.1,.7);T(w2,160,y+50,44,{w:700,c:rv&&ok?C.af:C.ink});rr(330,y,880,68,16,'#101218');rr(330,y,Math.max(22,L),68,16,ok&&rv>0?C.a:'#3a3f52');{const pw=T(Math.round(pp*100)+'%',330+Math.max(22,L)+22,y+47,38,{w:700});if(rv>0&&ok)tick(330+Math.max(22,L)+22+pw+40,y+34,26,rv)}});
+    A(rv,()=>{const x=1320;rr(x,560,490,252,26,'#12141c',i===2?C.af:C.line,3);T('surprise',x+36,615,32,{w:400,c:C.mute});const s=-Math.log(G.o[G.k][1]);T(s.toFixed(2),x+36,712,96,{w:700,c:i===2?C.af:C.ink});T(G.m,x+36,772,30,{w:600})})});
+  note('Example words and odds. The average surprise is called the loss.',t,2)}
+function sLora(t){
+  HL('Only a small part is trained','The model stays as it was. LoRA adds small matrices beside it, and only they change.',t);
+  glow(720,590,560,C.a,.25);const N=36,pr=out(t,.3,1.4);
+  for(let i=0;i<N;i++){const k=i/(N-1),y=mix(600,mix(815,395,k),pr),w=310,d=92,wave=Math.max(0,1-Math.abs(((t*.7)%1.35)*N-i)/5),cx=640+Math.sin(t*.5)*.05*(i-18)*14;const dm=(x,y,w,d)=>{g.beginPath();g.moveTo(x-w,y);g.lineTo(x,y-d);g.lineTo(x+w,y);g.lineTo(x,y+d);g.closePath()};
+    dm(cx,y,w,d);g.fillStyle='rgba(34,38,54,.85)';g.fill();g.strokeStyle='rgba(165,180,252,.25)';g.lineWidth=1.5;g.stroke();A(out(t,1.3+i*.02,.5),()=>{const x=cx+w+44;dm(x,y,48,17);g.fillStyle=wave>.05?'#e0e7ff':C.a;g.fill();if(wave>.2)glow(x,y,90,C.af,wave*.5)})}
+  [['4 billion','weights, frozen',C.ink,1.4],['33 million','LoRA weights, trained',C.af,2.2]].forEach(([a,b,c,s],i)=>{const p=out(t,s,.7);A(p,()=>{T(a,1190,430+i*190+(1-p)*30,108,{w:700,c});T(b,1194,486+i*190+(1-p)*30,38,{w:400,c:C.mute})})});
+  sub('Under 1% of the model, so it fits',1194,770,t-3.2,{size:34,c:C.ink});sub('on GPUs we already own.',1194,816,t-3.3,{size:34,c:C.ink});
+}
+function sStep(t){
+  HL('One training step','Two GPUs read 16 rows each, agree on the correction, and apply it once.',t);
+  const read=io(t,.9,4.6)*16,sync=io(t,5.8,1.2),upd=io(t,7.3,.8);
+  [0,1].forEach(k=>{const x=110+k*980,p=out(t,.3+k*.15,.6);A(p,()=>{rr(x,290,720,400,28,'#12141b',C.line);T('GPU '+(k+1),x+40,350,40,{w:700});T('Quadro M6000',x+680,350,30,{w:400,c:C.mute,al:'right'});
+    for(let i=0;i<16;i++){const X=x+40+(i%8)*82,Y=385+(i/8|0)*82,on=cl(read-i),cur=on>0&&on<1;rr(X,Y,68,64,10,on>=1?'#3b3cae':'#1e212b',cur?C.af:null,4);for(let r=0;r<3;r++)rr(X+12,Y+15+r*13,44*(.6+.4*rnd(i*3+r+k*50)),6,3,on>=1?C.af:'#3a3f4e');if(cur)glow(X+34,Y+32,80,C.af,.7)}
+    T('correction so far',x+40,600,28,{w:400,c:C.mute});rr(x+40,620,640,32,16,'#08090d');const L=640*read/16;if(L>20){const gr=g.createLinearGradient(x+40,0,x+680,0);gr.addColorStop(0,'#4f46e5');gr.addColorStop(1,'#a5b4fc');rr(x+40,620,L,32,16,gr)}})});
+  A(io(t,5.6,.3)*(1-io(t,8.6,.5)),()=>{for(let i=0;i<20;i++){const f=(t*.9+i/20)%1,dd=i%2?f:1-f;glow(mix(830,1090,dd),636+Math.sin(dd*Math.PI)*(i%2?-46:46),22,C.af,Math.sin(f*Math.PI))}});
+  const S=[['1','Read and guess','32 rows, 16,384 tokens',.9],['2','Compare notes','the GPUs average their corrections',5.6],['3','Adjust','only the LoRA weights move',7.3]];
+  S.forEach(([n,a,b,s],i)=>{const on=t>=s&&(i===2||t<S[i+1][3]),x=110+i*580,p=out(t,.5+i*.15,.6);A(p*(t>=s?1:.35),()=>{rr(x,735,540,150,26,on?'#1b1d36':'#101218',on?C.af:C.line,on?4:2);g.fillStyle=t>=s?C.a:'#2a2e3a';g.beginPath();g.arc(x+66,810,36,0,7);g.fill();T(n,x+66,824,40,{al:'center',w:700});T(a,x+124,802,36,{w:700});T(b,x+124,846,26,{w:400,c:C.mute})})});
+  A(io(t,8.8,.4),()=>{const q=out(t,8.8,.6);rr(W/2-500,375+(1-q)*40,1000,240,40,'rgba(9,10,18,.96)',C.a,4);T(nf(mix(1,6103,io(t,9,1.8)))+' times',W/2,500+(1-q)*40,120,{al:'center',w:700});T('about two minutes per step',W/2,568+(1-q)*40,38,{al:'center',w:400,c:C.af})});
+}
+function sRun(t){
+  HL('Our real run, so far','This is the measured loss from our own PC. Lower means less surprised.',t);
+  const x0=210,x1=1330,y0=300,h=500,X=s=>mix(x0,x1,s/RUN.steps),Y=v=>y0+h*(2.40-v)/(2.40-2.10),u=io(t,1,6)*RUN.step;
+  rr(110,270,1260,600,28,'rgba(12,13,18,.8)',C.line);
+  [2.1,2.2,2.3,2.4].forEach(v=>{g.fillStyle='#1d2029';g.fillRect(x0,Y(v),x1-x0,2);T(v.toFixed(1),x0-20,Y(v)+10,28,{al:'right',w:400,c:C.mute})});
+  [0,2000,4000,6103].forEach(s=>T(nf(s),X(s),845,28,{al:s===6103?'right':'center',w:400,c:C.mute}));T('step',X(5000),845,28,{al:'center',w:400,c:C.mute});
+  A(io(t,.8,.5),()=>{g.save();g.setLineDash([10,12]);g.strokeStyle='#3a3f52';g.lineWidth=3;g.strokeRect(X(RUN.step),y0,x1-X(RUN.step),h);g.restore();T('still to come',(X(RUN.step)+x1)/2,y0+h/2+10,34,{al:'center',c:C.dim})});
+  let k=0;RUN.pauses.forEach(s=>{if(s>u)return;k++;g.fillStyle='rgba(165,180,252,.5)';g.fillRect(X(s)-1.5,y0,3,h);rr(X(s)-13,y0+h-40,9,28,3,C.af);rr(X(s)+4,y0+h-40,9,28,3,C.af)});
+  const pts=[];RUN.loss.forEach((v,i)=>{const s=Math.min(i*50+25,RUN.step);if(s<=u)pts.push([X(s),Y(v)])});if(pts.length&&u>=RUN.step)pts.push([X(RUN.step),pts[pts.length-1][1]]);
+  if(pts.length>1){g.save();g.beginPath();pts.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.shadowColor=C.a;g.shadowBlur=26;g.strokeStyle='#818cf8';g.lineWidth=6;g.lineJoin='round';g.stroke();g.restore();const e=pts[pts.length-1];glow(e[0],e[1],80,C.af,.9);g.fillStyle='#fff';g.beginPath();g.arc(e[0],e[1],9,0,7);g.fill()}
+  const st=[[Math.floor(100*u/RUN.steps)+'%','done, step '+nf(u)],[String(k),'pauses, to free the PC'],['15 min','between saved checkpoints']];
+  st.forEach(([a,b],i)=>A(out(t,1+i*.3,.6),()=>{T(a,1430,355+i*150,84,{w:700,c:i?C.ink:C.af});T(b,1434,400+i*150,30,{w:400,c:C.mute})}));
+  A(out(t,7.2,.6),()=>{rr(1430,745,380,125,22,'#1b1d36',C.a,3);T('Every time, it resumed',1454,800,31,{w:700});T('at the same step.',1454,840,31,{w:700})});
+  A(io(t,2,.6),()=>T(`Status on ${RUN.date}. Each point averages 50 steps; the scale runs from 2.1 to 2.4.`,W-110,925,26,{w:400,c:C.dim,al:'right'}));
+}
+const sScore=n=>t=>{
+  HL(['','Then it sits the same exam again','Same exam, third time','One last exam'][n],['','The same 1,000 questions, so any change comes from the training.','To see whether learning to answer cost any knowledge.','To make sure new manners did not cost knowledge.'][n],t);
+  const nm=['Before training','After phase 1','After phase 2','After phase 3'];[['Belebele vi, reading',81.6],['Global-MMLU vi, knowledge',54.2]].forEach(([lab,v],c)=>{const x=110+c*870,w=830;A(out(t,.6+c*.15,.6),()=>{rr(x,280,w,580,28,'#101218',C.line);T(lab,x+40,345,38,{w:700});
+    nm.forEach((m,i)=>{const y=385+i*114,cur=i===n,bw=w-80;A(i>n?.3:1,()=>{T(m,x+40,y+24,28,{w:cur?700:400,c:cur?C.af:C.mute});rr(x+40,y+38,bw,48,12,'#1a1d26');
+      if(!i){rr(x+40,y+38,bw*v/100*io(t,1,1.2),48,12,c?C.v:C.a);T(v+'%',x+60,y+73,32,{w:700})}
+      else if(cur){g.save();g.setLineDash([12,10]);g.lineDashOffset=-t*30;rr(x+40,y+38,bw,48,12,null,C.af,3);g.restore();const s=(t*.45)%1;g.save();g.beginPath();g.roundRect(x+40,y+38,bw,48,12);g.clip();glow(x+40+bw*s,y+62,150,C.a,.7);g.restore();T('measured when this phase ends',x+60,y+72,28,{w:600})}
+      else if(i<n)T('from the earlier exam',x+60,y+72,28,{w:400,c:C.mute})})});
+    g.strokeStyle='#fff';g.globalAlpha*=.5;g.setLineDash([6,8]);g.lineWidth=2;const mx=x+40+(w-80)*v/100;g.beginPath();g.moveTo(mx,423);g.lineTo(mx,835);g.stroke()})});
+  note('The dotted line is the score to beat. Changes under 3 to 4 points are noise.',t,1.6)};
+
+/* ---------- phase 2 ---------- */
+const Q='“Có công mài sắt, có ngày nên kim” nghĩa là gì?',AN='Câu này khuyên ta kiên trì: việc khó đến đâu, cứ bền bỉ làm thì sẽ thành công.';
+function bubble(s,x,y,w,size,o){const L=wrap(s,size,w-64,{w:500}),h=L.length*size*1.35+44;rr(x,y,w,h,28,o.bg,o.st,3);L.forEach((l,i)=>T(l,x+32,y+size+22+i*size*1.35,size,{w:500,c:o.c}));return h}
+function sChats(t){
+  HL('Now it studies conversations','Up to 30,000 Vietnamese questions with answers written by people.',t);
+  for(let i=5;i>=0;i--){const p=out(t,.5+(5-i)*.1,.7),k=Math.max(0,i-io(t,3.4,.5));A(p*(1-k*.17),()=>{g.save();g.translate(460+k*22,580-k*34);g.scale(1-k*.05,1-k*.05);rr(-350,-230,700,460,26,'#14161e',i?C.line:C.a,3);if(!i){T('question',-310,-170,28,{w:400,c:C.mute});wrap(Q,36,620,{w:600}).forEach((l,j)=>T(l,-310,-118+j*48,36));T('answer',-310,12,28,{w:400,c:C.mute});wrap(AN,36,620,{w:600}).forEach((l,j)=>T(l,-310,64+j*48,36,{c:C.af}))}g.restore()})}
+  arrow(870,580,980,580,io(t,2.6,.5));
+  A(out(t,3,.6),()=>{rr(1020,290,790,580,34,'#0f1117','#353b4a',3)});
+  const a=back(t,3.3,.5);if(a>0){g.save();g.translate(1770,330);g.scale(a,a);g.translate(-1770,-330);bubble(Q,1180,330,590,38,{bg:C.a,c:'#fff'});g.restore()}
+  A(out(t,4,.6),()=>bubble(AN,1060,520,620,38,{bg:'#1c1f28'}));
+  ['no duplicates','shuffled','512 tokens at most'].forEach((s,i)=>A(out(t,5+i*.35,.5),()=>{const x=1060+[0,255,440][i];tick(x+12,802,16,out(t,5.2+i*.35,.4),C.af);T(s,x+34,812,28)}));
+  note('Example conversation. Source: the open Aya dataset, plus our own if we add some.',t,3)}
+function sMask(t){
+  HL('It is graded only on the answer','The question is there to read. Learning it back would teach the model to ask, not to help.',t);
+  const words=[...Q.split(' ').map(w=>[w,0]),...AN.split(' ').map(w=>[w,1]),['end',2]];let x=110,y=345;const sw=io(t,1.6,5)*(words.length+1);
+  words.forEach(([w,k],i)=>{const size=42,ww=mw(w,size,{w:600})+40;if(k===1&&words[i-1][1]===0){x=110;y+=170}if(x+ww>1810){x=110;y+=94}const p=out(t,.6+i*.02,.5),on=sw>i,f=hit(sw,i,1.1);
+    A(p,()=>{rr(x,y-50,ww,72,16,on?(k?'#3b3cae':'#1b1e27'):'#14161d',on&&k?C.af:C.line,on&&k?3:2);T(w,x+20,y,size,{c:on?(k?'#fff':C.dim):C.mute});if(on&&k){glow(x+ww/2,y-14,130,C.af,f*.7);}});x+=ww+12});
+  A(out(t,.8,.5),()=>{T('question',110,285,30,{w:400,c:C.mute});T('answer',110,y-190,30,{w:400,c:C.af})});
+  [['Question','read, not graded','#1b1e27',C.line,2],['Answer','graded and learned','#3b3cae',C.af,4],['Empty space','ignored','#101218',C.line,5.6]].forEach(([a,b,f,s,at],i)=>A(out(t,at,.6),()=>{const X=110+i*580;rr(X,752,540,120,24,'#101218',C.line);rr(X+30,782,60,60,14,f,s,3);T(a,X+116,808,36,{w:700});T(b,X+116,848,28,{w:400,c:C.mute})}));
+}
+function stackLabel(s,d,x,y,p,c=C.ink){A(p,()=>{g.strokeStyle='#59617a';g.lineWidth=2;g.beginPath();g.moveTo(x-50-60*p,y);g.lineTo(x-20,y);g.stroke();T(s,x,y+4,46,{w:700,c});T(d,x,y+46,30,{w:400,c:C.mute})})}
+function sStack(t){
+  HL('Phase 2 builds on phase 1','What it learned by reading is merged in, then a fresh layer learns to answer.',t);
+  const x=560,m=io(t,2.4,1),f=lin(t,4.4,.55),y=735;glow(x,600,600,C.a,.3+hit(t,3.3,2)*.4+hit(t,4.95,3)*.4);
+  A(out(t,.4,.6),()=>iso(x,y,330,110,GREY));const p1=out(t,1,.7);A(p1*(1-io(t,3.1,.4)),()=>iso(x,mix(y-150-(1-p1)*300,y-70,m),330,40,IND));A(io(t,3,.5),()=>{iso(x,y,330,110,['#5254b8','#343681','#272a63'],hit(t,3.3,3)*.7)});
+  if(f>0)A(f,()=>iso(x,y-150-(1-f*f)*420,330,40,PALE,hit(t,4.95,5)*.8));
+  stackLabel('Qwen3-4B with phase 1 inside','knows Vietnamese better, now frozen',1010,700,out(t,3.3,.6));stackLabel('A fresh LoRA layer','learns from the conversations',1010,540,out(t,5,.6),C.af);
+  sub('Same training loop, same pauses, same checkpoints.',1010,850,t-6.4,{size:32});
+}
+function sBefore(t){
+  HL('From finishing text to answering','A base model only continues what you typed. Instruction tuning makes it reply.',t);
+  const q='Cách nấu phở bò tại nhà?';
+  [['Before phase 2','continues the text',['Cách nấu bún bò Huế?','Cách nấu hủ tiếu?','Món nào dễ nấu nhất?'],1.8],['After phase 2','answers the question',['1. Ninh xương bò 6 đến 8 tiếng','    với hành, gừng nướng.','2. Thêm quế, hồi, thảo quả rang.','3. Trụng bánh, chan nước thật sôi.'],4.4]].forEach(([a,b,L,s],i)=>{const x=110+i*870,p=out(t,.6+i*.2,.6),on=i;A(p,()=>{if(i)glow(x+415,570,560,C.a,.35*io(t,4.4,.8));rr(x,280,830,590,32,'#101218',i?C.a:C.line,3);T(a,x+44,346,42,{w:700,c:i?C.af:C.ink});T(b,x+786,344,30,{w:400,c:C.mute,al:'right'});const w=mw(q,40,{w:600})+60;rr(x+786-w,385,w,82,28,i?C.a:'#2a2e3a');T(q,x+816-w,439,40);
+    rr(x+44,500,742,325,28,'#191c25');let n=Math.floor((t-s)*30);L.forEach((l,k)=>{if(n>0)T(l.slice(0,n),x+80,566+k*68,40,{w:500,c:i?C.ink:C.mute});n-=l.length})})});
+  note('Example answers, written to show the difference',t,1.5)}
+
+/* ---------- phase 3 ---------- */
+function sPairs(t){
+  HL('Two answers, one is better','We write pairs that show the tone we want.',t);
+  A(out(t,.5,.6),()=>{rr(260,275,1400,100,30,'#1b1d36',C.a);T('Em nên chuẩn bị gì để đi phỏng vấn?',W/2,340,46,{al:'center'})});const ch=io(t,4.6,.8);
+  const cd=(x,L,good,marks,s)=>{const cx=x+405;g.save();g.translate(cx,640);const z=good?1+.02*ch:1-.05*ch;g.scale(z,z);g.translate(-cx,-640);A(out(t,s,.6)*(good?1:1-.4*ch),()=>{if(good)glow(cx,640,600,C.a,.4*ch);rr(x,415,810,440,32,C.panel,good&&ch>.1?C.af:C.line,3);
+      L.forEach((l,i)=>{let X=x+44;l.forEach(([w,m])=>{const q=m?io(t,2.6+m*.25,.4):0,ww=mw(w,42,{w:500});if(q>0)rr(X-4,452+i*68,(ww+8)*q,58,12,good?'#3b3cae':'#3a3f52');X+=T(w,X,495+i*68,42,{w:500})})});
+      marks.forEach(([m,at],i)=>A(io(t,at,.5),()=>T((good?'✓  ':'✕  ')+m,x+44,730+i*48,32,{w:600,c:good?C.af:'#b3b9c6'})));A(ch,()=>{const s2=good?'chosen':'rejected',w=mw(s2,32,{w:700})+48;rr(x+766-w,440-50,w,56,28,good?C.a:'#3a3f52');T(s2,x+790-w,429,32,{w:700})})});g.restore()};
+  cd(110,[[['Chào em! ',0],['Anh chị',1],[' nghĩ ',0],['em',1],[' nên',0]],[['tìm hiểu kỹ về công ty và luyện',0]],[['trả lời câu hỏi thường gặp.',0]]],true,[['“anh chị” and “em” fit together',3.1],['natural, polite Vietnamese',3.5]],1);
+  cd(1000,[[['Bạn',2],[' nên chuẩn bị CV. ',0],['You',3]],[['should also practice',3],[' các',0]],[['câu hỏi thường gặp.',0]]],false,[['wrong pronoun for this question',3.7],['English slips in',4.1]],1.3);
+  note('Example pair',t,1.5)}
+function sDpo(t){
+  HL('Learning to prefer the better answer','Two copies judge every pair. Only one is allowed to change.',t);
+  const m=12*io(t,3.2,5),loss=-Math.log(1/(1+Math.exp(-.1*m)));
+  const pn=(x,a,b,live,s)=>A(out(t,s,.6),()=>{if(live)glow(x+300,560,480,C.a,.3);rr(x,280,600,580,30,'#101218',live?C.a:C.line,3);T(a,x+40,345,42,{w:700,c:live?C.af:C.ink});T(b,x+40,390,30,{w:400,c:C.mute});const k=live?m/12:0;[['chosen',.52+.3*k,live?C.a:'#5a6078'],['rejected',.48-.27*k,'#3a3f52']].forEach(([l,v,c],i)=>{const h=310*v*out(t,s+.4,.8),X=x+90+i*230;rr(X,785-h,190,h,18,c);T(l,X+95,830,32,{al:'center',w:600})});
+      if(live&&k>.03){const y1=785-310*(.52+.3*k),y2=785-310*(.48-.27*k);g.strokeStyle='#fff';g.lineWidth=3;g.setLineDash([8,8]);g.beginPath();g.moveTo(x+280,y1);g.lineTo(x+550,y1);g.stroke();g.setLineDash([]);arrow(x+530,y2,x+530,y1+8,1,'#fff',4)}});
+  pn(110,'The phase 2 model','frozen, for comparison',false,.6);pn(750,'The new version','adjusts itself',true,1);
+  A(out(t,1.8,.6),()=>{T('loss',1420,350,32,{w:400,c:C.mute});T(loss.toFixed(3),1416,450,104,{w:700});T('falls as the gap grows',1420,498,30,{w:400,c:C.mute})});
+  A(out(t,4,.6),()=>{T('Chosen',1420,590,36,{w:700,c:C.af});T('becomes more likely',1420,632,30,{w:400,c:C.mute});T('Rejected',1420,692,36,{w:700});T('becomes less likely',1420,734,30,{w:400,c:C.mute})});
+  A(out(t,7.6,.6),()=>{rr(1410,770,400,90,22,'#1b1d36',C.a);T('A leash keeps it close',1434,810,28,{w:700});T('to the phase 2 model.',1434,844,28,{w:700})});
+  note('Illustration. The method is called DPO.',t,2)}
+
+/* ---------- phase 4 ---------- */
+const PR=['Giới thiệu ngắn gọn về Hà Nội','Viết email xin nghỉ phép hai ngày','Giải thích học máy cho học sinh lớp 8','Cách nấu phở bò tại nhà?','Phân biệt “dành” và “giành”','Vì sao miền Tây bị xâm nhập mặn?','Em nên chuẩn bị gì để đi phỏng vấn?','Dịch câu tiếng Anh cho tự nhiên','Giảm giá 20% cho món hàng 350.000 đồng','Viết hàm Python kiểm tra palindrome','Viết bài thơ lục bát về mùa thu','“Có công mài sắt…” nghĩa là gì?'];
+const PE=['knowledge','work email','explaining','how-to','spelling','summary','pronouns','translation','arithmetic','code','poetry','proverbs'];
+function sSamples(t){
+  HL('People read the answers','Twelve fixed prompts, the same every time. No exam can check tone.',t);const cur=(t-1.6)/.55;
+  PR.forEach((s,i)=>{const x=110+(i%4)*430,y=285+(i/4|0)*200,p=out(t,.5+i*.05,.6),on=cl(1-Math.abs(cur-i-.5)*1.1),ok=cur>i+.8;A(p,()=>{if(on>0)glow(x+205,y+90,300,C.a,on*.5);rr(x,y+(1-p)*40,410,180,24,on>.2?'#1b1d36':'#12141b',on>.2?C.af:ok?'#4649a8':C.line,3);T(PE[i],x+28,y+46,27,{w:600,c:C.af});wrap(s,32,350,{w:600}).forEach((l,k)=>T(l,x+28,y+94+k*42,32));if(ok)tick(x+372,y+38,17,out(cur*.55,(i+.8)*.55,.3),C.af)})});
+  note('Shortened from the real prompts',t,1.5)}
+function sMerge(t){
+  HL('Everything becomes one model','Each phase’s layer is merged into the base, in the order it was learned.',t);const x=600,y=745;
+  const M=[['Phase 1','reads Vietnamese',IND,1.6],['Phase 2','answers questions',PALE,2.9],['Phase 3','prefers the better answer, if trained',VIO,4.2]];const done=M.filter(m=>t>m[3]+.55).length,k=t<1?0:M.reduce((a,m)=>a+io(t,m[3]+.4,.3),0)/3;
+  glow(x,600,640,C.a,.2+.2*k+M.reduce((a,m)=>a+hit(t,m[3]+.55,3),0)*.4);
+  const cx=(a,b)=>{const h=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)),p=h(a),q=h(b);return'#'+p.map((v,i)=>Math.round(mix(v,q[i],k)).toString(16).padStart(2,'0')).join('')};
+  A(out(t,.3,.6),()=>iso(x,y,300,150,GREY.map((c,i)=>cx(c,IND[i])),M.reduce((a,m)=>a+hit(t,m[3]+.55,4),0)*.8));
+  for(let i=2;i>=0;i--){const[,,c,s]=M[i],p=out(t,.5+i*.15,.6),d=lin(t,s,.55),Y=mix(y-190-i*62,y-150,d*d);A(p*(1-lin(t,s+.45,.12)),()=>iso(x,Y-(1-p)*60,300,34,c))}
+  M.forEach(([a,b,c,s],i)=>{const p=out(t,.8+i*.15,.6),ok=t>s+.55;A(p*(ok?1:.6),()=>{const Y=360+i*150;rr(1060,Y,750,120,26,ok?'#1b1d36':'#101218',ok?C.a:C.line,3);rr(1090,Y+34,52,52,12,c[0]);T(a,1172,Y+54,38,{w:700});T(b,1172,Y+94,30,{w:400,c:C.mute});tick(1762,Y+60,24,out(t,s+.55,.4),C.af)})});
+}
+function sExport(t){
+  HL('Small enough for a laptop','The model is packed into one GGUF file, a quarter of its full size.',t);const a=io(t,1.8,.9),b=io(t,3.2,.9),gb=mix(mix(16,8,a),4,b),s=(gb/16)**(1/2)*250,x=470,y=700;
+  glow(x,600,560,C.a,.25+.3*b+hit(t,4,2)*.5);A(out(t,.4,.6),()=>iso(x,y+s*.2,s,s*1.02,b>.5?IND:GREY,hit(t,4,4)*.7));A(out(t,.8,.5),()=>{T('≈'+Math.round(gb)+' GB',x,880-6,72,{al:'center',w:700});});
+  ['32-bit|16 GB|as trained',"16-bit|8 GB|merged copy",'8-bit GGUF|4 GB|the file we ship'].forEach((l,i)=>{const[n,z,d]=l.split('|'),on=i===(b>.5?2:a>.5?1:0),X=860+i*322;A(out(t,.8+i*.2,.6)*(on?1:.45),()=>{rr(X,290,306,190,24,on?'#1b1d36':'#101218',on?C.af:C.line,3);T(n,X+30,346,32,{w:700,c:C.af});T('≈'+z,X+30,406,48,{w:700});T(d,X+30,450,27,{w:400,c:C.mute})})});
+  A(out(t,4.6,.6),()=>{rr(860,520,950,350,26,'#0a0b10','#353b4a',3);[0,1,2].forEach(i=>{g.fillStyle='#3a3f4e';g.beginPath();g.arc(898+i*30,556,8,0,7);g.fill()});let n=Math.floor((t-5)*34);[['$ ollama create m-vi -f Modelfile',C.ink],['success',C.dim],['$ ollama run m-vi',C.ink],['>>> Xin chào!',C.af],['Chào bạn! Mình giúp gì được cho bạn?',C.ink]].forEach(([l,c],i)=>{if(n>0)T(l.slice(0,n),898,622+i*54,32,{mono:1,w:500,c});n-=l.length+6})});
+  note('Sizes rounded. Example chat.',t,2)}
+
+/* ---------- close ---------- */
+function sRecap(t){
+  HL('The whole path',`Phase 1 is training now. Phases 2 to 4 come next. Status on ${RUN.date}.`,t);
+  PH.forEach((h,i)=>{const x=110+i*430,p=out(t,.6+i*.2,.6),c=i===2?C.v:C.a;A(p,()=>{rr(x,285+(1-p)*40,410,575,30,'#101218',i===2?C.v:C.line,3);T(String(i+1),x+36,390,96,{w:700,c});wrap(h[0],34,250,{w:700}).forEach((l,k)=>T(l,x+126,346+k*42,34,{w:700}));
+    STEPS[i].forEach((s,k)=>{const at=1.4+(i*3+k)*.32,q=out(t,at,.4),y=470+k*92;done=i+k===0,run=i===0&&k===1;rr(x+30,y,350,74,20,'#15171f',q>0&&run?C.af:null,3);if(run)rr(x+30,y,350*q*RUN.step/RUN.steps,74,20,'#34369a');g.fillStyle=q>0&&(done||run)?c:'#2a2e3a';g.beginPath();g.arc(x+70,y+37,20,0,7);g.fill();if(done)tick(x+70,y+37,15,q);else if(run)glow(x+70,y+37,46,C.af,q*(.6+.4*Math.sin(t*4)));T(s,x+102,y+48,30,{c:q>0?C.ink:C.mute});A(q,()=>T(done?'done':run?Math.floor(100*RUN.step/RUN.steps)+'%':'next',x+366,y+47,25,{al:'right',w:600,c:done||run?C.af:C.dim}))});wrap(h[1],30,350,{w:600}).forEach((l,k)=>T(l,x+36,788+k*38,30,{c:C.af}))})});
+}
+const icon=new Image();icon.src='../electron/icon.svg';
+function sEnd(t){const p=back(t,.1,.7);glow(W/2,340,800,C.a,.35+hit(t,0,2)*.4);if(p>0){g.save();g.translate(W/2,310);g.scale(p,p);g.drawImage(icon,-180,-180,360,360);g.restore()}
+  head('m-vi',W/2,650,170,t-.4,{al:'center'});sub('A Vietnamese model, trained on GPUs we already own.',W/2,745,t-1,{al:'center',size:50,c:C.ink});A(out(t,1.8,.6),()=>{rr(W/2-385,815,770,96,48,C.a);T('github.com/tiennsloit/m-vi',W/2,878,46,{al:'center',w:700,c:'#fff'})})}
+
+/* ---------- timeline: [scene, seconds, phase, step] ---------- */
+const TL=[[sTitle,6],[sMap,10],[sBase,8],
+ [card(0),4,0],[sSources,8,0,0],[sFilter,8,0,0],[sRows,10,0,0],[sGuess,12,0,1],[sLora,8,0,1],[sStep,12,0,1],[sRun,12,0,1],[sScore(1),8,0,2],
+ [card(1),4,1],[sChats,10,1,0],[sMask,10,1,1],[sStack,10,1,1],[sBefore,10,1,1],[sScore(2),6,1,2],
+ [card(2),4,2],[sPairs,10,2,0],[sDpo,12,2,1],[sScore(3),6,2,2],
+ [card(3),4,3],[sSamples,10,3,0],[sMerge,8,3,1],[sExport,12,3,2],
+ [sRecap,10],[sEnd,8]];
+const CUTS=[0];TL.forEach(s=>CUTS.push(CUTS[CUTS.length-1]+s[1]));
+const DUR=CUTS[TL.length],isCard=i=>TL[i][2]!==undefined&&TL[i][3]===undefined,FLY=CUTS.filter((c,i)=>i<TL.length&&(isCard(i)||i===TL.length-1||i===1));
+const CHAPTERS=[['Overview',0],...PH.map((h,k)=>[`Phase ${k+1}: ${h[0]}`,CUTS[TL.findIndex(s=>s[2]===k)]]),['The whole path',CUTS[TL.length-2]]];
+function rail(t,i){
+  const a=io(t,CUTS[3]+3.6,.8)*(1-io(t,CUTS[TL.length-2]-.4,.5));A(a,()=>{const w=410;PH.forEach((h,k)=>{const x=110+k*430,cur=TL[i][2]===k,past=TL[i][2]>k;T((k+1)+'  '+h[0],x,972,26,{w:cur?700:400,c:cur?C.ink:C.mute});
+    STEPS[k].forEach((s,j)=>{const X=x+j*(w/3+2),W3=w/3-6,ids=TL.map((q,n)=>q[2]===k&&q[3]===j?n:-1).filter(n=>n>=0),f=lin(t,CUTS[ids[0]],CUTS[ids[ids.length-1]+1]-CUTS[ids[0]]);rr(X,990,W3,8,4,'#20232d');if(f>0)rr(X,990,Math.max(8,W3*f),8,4,past?'#4a47c9':C.af);const on=TL[i][2]===k&&TL[i][3]===j;A(cur?1:.55,()=>T(s.split(' ')[0],X,1032,24,{w:on?700:400,c:on?C.af:C.mute}))})})})}
+function draw(t){
+  g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.filter='none';let i=0;while(i<TL.length-1&&t>=CUTS[i+1])i++;
+  const lt=t-CUTS[i],left=CUTS[i+1]-t,last=i===TL.length-1,big=TL.reduce((a,s,k)=>k<1||k===TL.length-1||isCard(k)?Math.max(a,io(t,CUTS[k]-.5,.8)*(1-io(t,CUTS[k+1]-.5,.8))):a,t<.5?1:0);
+  bg(t,big);const o=last?0:lin(.3-left,0,.3),n=i?out(lt,0,.6):1;
+  A((1-o)*(i?lin(lt,0,.2):1),()=>{g.translate(W/2,H/2);const z=(1+o*o*.05)*mix(.97,1,n);g.scale(z,z);g.translate(-W/2,-H/2);TL[i][0](lt)});
+  rail(t,i);const f=Math.max(1-lin(t,0,.5),lin(t,DUR-1.2,1.1));if(f>0){g.globalAlpha=f;g.fillStyle='#000';g.fillRect(0,0,W,H);g.globalAlpha=1}
+}
+window.ready=Promise.all([icon.decode(),document.fonts.ready]).then(()=>true);
+window.frame=(t,q=.95)=>{draw(t);return cv.toDataURL('image/jpeg',q).slice(23)};
+if(!location.hash.includes('render'))window.ready.then(()=>{const s=performance.now();(function l(){draw((performance.now()-s)/1000%DUR);requestAnimationFrame(l)})()});
+</script></body></html>
