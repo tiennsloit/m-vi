@@ -169,7 +169,8 @@ function renderServices() {
   $("svcList").replaceChildren(...list.map((v) => {
     if (v.error) return el("div", { className: "sub", textContent: v.label });
     const key = `${sel}:${v.id}`, busy = svcBusy.has(key);
-    const state = v.running ? (v.gpu_mib ? `running, ${(v.gpu_mib / 1024).toFixed(1)} GB of GPU memory` : "running, not on a GPU now") : "stopped";
+    const state = v.running ? (v.gpu_mib ? `running, ${(v.gpu_mib / 1024).toFixed(1)} GB of GPU memory` : "running, not on a GPU now")
+      : v.held ? "stopped, also after a restart, until you press Start" : "stopped";
     const btn = el("button", { className: "small", disabled: busy,
       textContent: busy ? "…" : v.running ? (armed === key ? "Click again to stop" : "Stop") : "Start" });
     btn.onclick = () => {
@@ -182,22 +183,32 @@ function renderServices() {
       armed = null;
       serviceAction(sel, v, v.running ? "stop" : "start");
     };
+    // null: the PC cannot change it; undefined: the agent on the PC is older than this switch.
+    const auto = typeof v.autostart === "boolean" ? [el("button", { className: "small", disabled: busy,
+      textContent: `Auto-start: ${v.autostart ? "on" : "off"}`,
+      title: v.autostart ? "Starts when the PC restarts. Click to turn that off; what is running now does not change."
+        : "Does not start when the PC restarts. Click to turn that on; what is running now does not change.",
+      onclick: () => serviceAction(sel, v, "autostart", !v.autostart) })] : [];
+    const old = v.autostart === undefined ? " · update the agent to choose auto-start" : "";
     return el("div", { className: "svc" },
-      el("div", { className: "what" }, v.label, el("div", { className: "sub", textContent: `${state} · ${v.kind === "pm2" ? "pm2" : "systemd service"}` })),
-      btn);
+      el("div", { className: "what" }, v.label, el("div", { className: "sub", textContent: `${state} · ${v.kind === "pm2" ? "pm2" : "systemd service"}${old}` })),
+      ...auto, btn);
   }));
 }
 
-async function serviceAction(i, v, action) {
+async function serviceAction(i, v, action, on) {
   const key = `${i}:${v.id}`;
   svcBusy.add(key);
-  svcSay(`${action === "stop" ? "Stopping" : "Starting"} ${v.label}…`);
+  svcSay(action === "autostart" ? `Turning auto-start ${on ? "on" : "off"} for ${v.label}…` : `${action === "stop" ? "Stopping" : "Starting"} ${v.label}…`);
   renderServices();
   try {
-    const r = await ok(mvi.services(i, action, v.id));
+    const r = await ok(mvi.services(i, action, v.id, on));
     if (live[i].status) live[i].status.services = r.services;
     const now = r.services.find((x) => x.id === v.id);
-    svcSay(now && now.running === (action === "start") ? `${v.label} ${action === "stop" ? "stopped" : "started"}.` : `${v.label}: ${action} sent, waiting for it…`, "ok");
+    if (action === "autostart") svcSay(!on ? `${v.label} will not start when the PC restarts.`
+      : now?.held ? `Auto-start is on, but ${v.label} was stopped here: it stays stopped until you press Start.`
+      : `${v.label} will start when the PC restarts.`, "ok");
+    else svcSay(now && now.running === (action === "start") ? `${v.label} ${action === "stop" ? "stopped" : "started"}.` : `${v.label}: ${action} sent, waiting for it…`, "ok");
   } catch (e) {
     svcSay(e.message, "err");
   }

@@ -513,6 +513,19 @@ NEVER = ("cron.service", "ssh.service", "sshd.service", "gdm.service", "gdm3.ser
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.@-]{1,80}$")
 
 
+@contextmanager
+def locked_services():
+    """services.json, saved again if it was changed. The app's status polls and its buttons can overlap."""
+    os.makedirs(HOME, exist_ok=True)
+    with open(os.path.join(HOME, "services.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        known = read_json(SERVICES, {})
+        before = json.dumps(known, sort_keys=True)
+        yield known
+        if json.dumps(known, sort_keys=True) != before:
+            write_json(SERVICES, known)
+
+
 def run_cmd(args, input_text=None, timeout=30):
     try:
         r = subprocess.run(args, input=input_text, capture_output=True, text=True, timeout=timeout)
@@ -597,17 +610,19 @@ def discover(known):
     return apps, pm2
 
 
-def service_view(sid, s, apps, pm2):
-    pids = set()
+def is_running(s, pm2):
     if s["kind"] == "pm2":
-        a = next((a for a in pm2 if a["name"] == s["name"]), None)
-        running = bool(a and a["status"] == "online")
-        if a and a["pid"]:
-            pids.add(a["pid"])
-    else:
-        user = ["--user"] if s["kind"] == "systemd-user" else []
-        code, out, _ = run_cmd(["systemctl", *user, "is-active", s["name"]], timeout=10)
-        running = out.strip() == "active"
+        return any(a["name"] == s["name"] and a["status"] == "online" for a in pm2)
+    user = ["--user"] if s["kind"] == "systemd-user" else []
+    _, out, _ = run_cmd(["systemctl", *user, "is-active", s["name"]], timeout=10)
+    return out.strip() == "active"
+
+
+def service_view(sid, s, apps, pm2, saved):
+    pids = {a["pid"] for a in pm2 if s["kind"] == "pm2" and a["name"] == s["name"] and a["pid"]}
+    running = is_running(s, pm2)
+    held = bool(s.get("held")) and not running  # started by hand on the PC: no longer held
+    boot = boot_state(s, saved)
     mem = 0
     for pid, mib in apps.items():
         if s["kind"] == "pm2":
@@ -616,16 +631,18 @@ def service_view(sid, s, apps, pm2):
         elif (unit_of(pid) or ("", ""))[1] == s["name"]:
             mem += mib
     label = s["name"][:-8] if s["name"].endswith(".service") else s["name"]
-    return {"id": sid, "kind": s["kind"], "name": s["name"], "label": label, "running": running, "gpu_mib": mem}
+    return {"id": sid, "kind": s["kind"], "name": s["name"], "label": label, "running": running, "gpu_mib": mem,
+            "autostart": s["autostart"] if held and boot is not None else boot, "held": held}
 
 
 def services_list():
-    known = read_json(SERVICES, {})
-    before = json.dumps(known, sort_keys=True)
-    apps, pm2 = discover(known)
-    if json.dumps(known, sort_keys=True) != before:
-        write_json(SERVICES, known)
-    return [service_view(sid, s, apps, pm2) for sid, s in sorted(known.items())]
+    found = {}
+    apps, pm2 = discover(found)
+    with locked_services() as known:
+        for sid, s in found.items():
+            known.setdefault(sid, s)
+    saved = pm2_saved()
+    return [service_view(sid, s, apps, pm2, saved) for sid, s in sorted(known.items())]
 
 
 def services_safe():
@@ -635,38 +652,112 @@ def services_safe():
         return [{"id": "", "label": f"could not list GPU programs: {e}", "error": True}]
 
 
+def systemctl(s, action, args):
+    """start/stop/enable/disable a systemd service; system services need sudo."""
+    if s["kind"] == "systemd-user":
+        return run_cmd(["systemctl", "--user", action, s["name"]], timeout=60)
+    code, out, err = run_cmd(["sudo", "-n", "systemctl", action, s["name"]], timeout=60)
+    if code != 0 and "password" in err.lower():
+        pw = args.get("sudo_password") or ""
+        if not pw:
+            allow = ", ".join(f"/usr/bin/systemctl {a} {s['name']}" for a in ("start", "stop", "enable", "disable"))
+            raise SystemExit(
+                f"systemctl {action} {s['name']} needs sudo. Save this PC's password in the app, "
+                f"or allow it once on the PC with:\n"
+                f"echo \"$USER ALL=(root) NOPASSWD: {allow}\" | sudo tee /etc/sudoers.d/mvi-{s['name'][:-8]}")
+        code, out, err = run_cmd(["sudo", "-S", "-p", "", "systemctl", action, s["name"]], input_text=pw + "\n", timeout=60)
+        if code != 0 and ("incorrect" in err.lower() or "try again" in err.lower()):
+            raise SystemExit("sudo did not accept the saved password for this PC.")
+    return code, out, err
+
+
+def last_line(out, err, fallback):
+    text = (err or out).strip()
+    return text.splitlines()[-1] if text else fallback
+
+
+# ---- Starting with the PC ----
+# pm2 restores ~/.pm2/dump.pm2 at boot and leaves the entries saved as "stopped" alone. Only the chosen
+# program's entry is edited: `pm2 save` would also change what is saved for the other pm2 programs.
+def pm2_dump_file():
+    return os.path.join(os.environ.get("PM2_HOME") or os.path.expanduser("~/.pm2"), "dump.pm2")
+
+
+def pm2_saved():
+    try:
+        saved = read_json(pm2_dump_file(), [])
+    except (OSError, ValueError):  # unreadable, or pm2 is writing it right now
+        return []
+    return [a for a in saved if isinstance(a, dict)] if isinstance(saved, list) else []
+
+
+def boot_state(s, saved=None):
+    """True/False: starts with the PC or not. None: cannot be chosen here."""
+    if s["kind"] == "pm2":
+        mine = [a for a in (pm2_saved() if saved is None else saved) if a.get("name") == s["name"]]
+        return any(a.get("status") != "stopped" for a in mine) if mine else None
+    user = ["--user"] if s["kind"] == "systemd-user" else []
+    _, out, _ = run_cmd(["systemctl", *user, "is-enabled", s["name"]], timeout=10)
+    return {"enabled": True, "disabled": False}.get(out.strip())
+
+
+def set_boot(s, on, args):
+    saved = pm2_saved() if s["kind"] == "pm2" else None  # read once: what is checked here is what is written back
+    if boot_state(s, saved) in (on, None):
+        return
+    if s["kind"] == "pm2":
+        for a in saved:
+            if a.get("name") == s["name"]:
+                a["status"] = "online" if on else "stopped"
+        write_json(pm2_dump_file(), saved)
+        return
+    code, out, err = systemctl(s, "enable" if on else "disable", args)
+    if code != 0:
+        raise SystemExit("Could not change auto-start: " + last_line(out, err, "systemctl failed"))
+
+
+def keep_boot_choices():
+    """Puts the choices made in the app back after a `pm2 save` on the PC. Runs every minute."""
+    with locked_services() as known:
+        for s in known.values():
+            if s["kind"] == "pm2" and "autostart" in s:
+                set_boot(s, s["autostart"] and not s.get("held"), {})
+
+
 def cmd_services(args):
     action, sid = args.get("action"), args.get("id")
     message = ""
-    if action in ("start", "stop"):
-        s = read_json(SERVICES, {}).get(sid)
-        if not s or not SAFE_NAME.match(s["name"]):
-            raise SystemExit("Unknown program. Refresh the list and try again.")
-        if s["kind"] == "pm2":
-            code, out, err = run_cmd(["pm2", action, s["name"]], timeout=60)
-        elif s["kind"] == "systemd-user":
-            code, out, err = run_cmd(["systemctl", "--user", action, s["name"]], timeout=60)
-        else:
-            code, out, err = run_cmd(["sudo", "-n", "systemctl", action, s["name"]], timeout=60)
-            if code != 0 and "password" in err.lower():
-                pw = args.get("sudo_password") or ""
-                if not pw:
-                    raise SystemExit(
-                        f"Stopping or starting {s['name']} needs sudo. Save this PC's password in the app, "
-                        f"or allow it once on the PC with:\n"
-                        f"echo \"$USER ALL=(root) NOPASSWD: /usr/bin/systemctl start {s['name']}, "
-                        f"/usr/bin/systemctl stop {s['name']}\" | sudo tee /etc/sudoers.d/mvi-{s['name'][:-8]}")
-                code, out, err = run_cmd(["sudo", "-S", "-p", "", "systemctl", action, s["name"]], input_text=pw + "\n", timeout=60)
-                if code != 0 and ("incorrect" in err.lower() or "try again" in err.lower()):
-                    raise SystemExit("sudo did not accept the saved password for this PC.")
-        if code != 0:
-            raise SystemExit((err or out).strip().splitlines()[-1] if (err or out).strip() else f"{action} failed")
-        time.sleep(3 if action == "stop" else 1)  # let the GPU memory be released
-        message = f"{action} sent"
+    if action in ("start", "stop", "autostart"):
+        with locked_services() as known:
+            s = known.get(sid)
+            if not s or not SAFE_NAME.match(s["name"]):
+                raise SystemExit("Unknown program. Refresh the list and try again.")
+            boot = boot_state(s)
+            if action == "autostart":
+                if boot is None:
+                    raise SystemExit(f"{s['name']} is not in pm2's saved list. Run `pm2 save` on the PC once, then try again."
+                                     if s["kind"] == "pm2" else f"systemd does not let {s['name']} be turned on or off at startup.")
+                on = bool(args.get("on"))
+                held = bool(s.get("held")) and not is_running(s, pm2_apps())
+                set_boot(s, on and not held, args)
+                s.update(autostart=on, held=held)
+                message = "auto-start " + ("on" if on else "off")
+            else:
+                code, out, err = run_cmd(["pm2", action, s["name"]], timeout=60) if s["kind"] == "pm2" else systemctl(s, action, args)
+                if code != 0:
+                    raise SystemExit(last_line(out, err, f"{action} failed"))
+                if boot is not None:
+                    # Stop holds: it stays stopped across restarts until Start, which brings the auto-start choice back.
+                    auto = s["autostart"] if s.get("held") else boot
+                    held = action == "stop"
+                    set_boot(s, auto and not held, args)
+                    s.update(autostart=auto, held=held)
+                message = f"{action} sent"
+        if action != "autostart":
+            time.sleep(3 if action == "stop" else 1)  # let the GPU memory be released
     elif action == "forget":
-        known = read_json(SERVICES, {})
-        known.pop(sid, None)
-        write_json(SERVICES, known)
+        with locked_services() as known:
+            known.pop(sid, None)
     print(json.dumps({"services": services_list(), "message": message}))
 
 
@@ -726,6 +817,7 @@ def cmd_install_cron(_):
 def cmd_tick(_):
     with locked_state() as state:
         tick(state, read_json(CONFIG, DEFAULT_CONFIG), time.time())
+    keep_boot_choices()
 
 
 if __name__ == "__main__":

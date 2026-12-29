@@ -67,6 +67,13 @@ The scheduler runs on the PC, so the app can be closed and your computer can be 
 - Before a blocked period, a training step saves a checkpoint and exits, then resumes when the period ends. Training also checkpoints every 15 minutes, so a power cut loses at most that much.
 - Steps that can't checkpoint (data prep, scoring, export, setup) are stopped and start over in the next free period.
 
+### Other programs on the GPUs
+
+Programs like musicgen (pm2) or whisper (systemd) show up in the app once they use a GPU.
+
+- **Stop** frees the GPU memory. The program stays stopped, also after the PC restarts, until you press **Start**.
+- **Auto-start: on/off** chooses whether it starts when the PC restarts. It doesn't change what is running now.
+
 ## Files
 
 | Path | What |
