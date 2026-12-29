@@ -74,6 +74,15 @@ Programs like musicgen (pm2) or whisper (systemd) show up in the app once they u
 - **Stop** frees the GPU memory. The program stays stopped, also after the PC restarts, until you press **Start**.
 - **Auto-start: on/off** chooses whether it starts when the PC restarts. It doesn't change what is running now.
 
+#### Whisper watchdog
+
+whisper's `/health` answers even when whisper can't transcribe (for example, the GPU is out of memory beside training). So every 5 minutes the agent sends a short speech sample (`~/whisper/jfk.wav`) to whisper on the PC. It uses the key from `~/whisper/whisper.env` and checks that the words come back. The app shows the result under the whisper row.
+
+- After 2 failed checks in a row it restarts `whisper.service`, at most once every 15 minutes. It never does this while whisper is stopped (Stop in the app).
+- The restart runs from cron, with no password. Allow it once on the PC:
+  `echo "$USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart whisper.service" | sudo tee /etc/sudoers.d/mvi-whisper-restart`
+- Check now, on the PC: `python3 ~/.mvi/agent.py whisper-check`. Settings go under `"whisper_check"` in `~/.mvi/config.json` (`url`, `sample`, `expect`, `every`, `fails`, `cooldown`; `"on": false` turns it off).
+
 ## Files
 
 | Path | What |

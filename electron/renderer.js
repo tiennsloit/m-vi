@@ -190,10 +190,23 @@ function renderServices() {
         : "Does not start when the PC restarts. Click to turn that on; what is running now does not change.",
       onclick: () => serviceAction(sel, v, "autostart", !v.autostart) })] : [];
     const old = v.autostart === undefined ? " · update the agent to choose auto-start" : "";
+    const check = v.check ? [el("div", { className: `sub ${v.check.ok === false ? "err" : v.check.ok ? "ok" : ""}`, textContent: checkText(v.check) })] : [];
     return el("div", { className: "svc" },
-      el("div", { className: "what" }, v.label, el("div", { className: "sub", textContent: `${state} · ${v.kind === "pm2" ? "pm2" : "systemd service"}${old}` })),
+      el("div", { className: "what" }, v.label, el("div", { className: "sub", textContent: `${state} · ${v.kind === "pm2" ? "pm2" : "systemd service"}${old}` }), ...check),
       ...auto, btn);
   }));
+}
+
+// The agent's watchdog (#12): a real transcript of a speech sample every 5 minutes, a restart after 2 failures.
+function ago(epoch) {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - epoch) / 60));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+}
+function checkText(c) {
+  const restart = c.restarted_at ? ` · restarted ${ago(c.restarted_at)}${c.restart_error ? ` but: ${c.restart_error}` : ""}` : "";
+  if (c.ok === true) return `✓ Transcript check passed in ${(c.ms / 1000).toFixed(1)} s, ${ago(c.at)}${restart}`;
+  if (c.ok === false) return `✗ Transcript check failed${c.fails > 1 ? ` ${c.fails} times in a row` : ""} (${ago(c.at)}): ${c.error}${restart}`;
+  return `Transcript check: ${c.error} (${ago(c.at)})${restart}`;
 }
 
 async function serviceAction(i, v, action, on) {

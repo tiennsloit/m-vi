@@ -724,6 +724,123 @@ def keep_boot_choices():
                 set_boot(s, s["autostart"] and not s.get("held"), {})
 
 
+
+# ---- Whisper watchdog (#12) ----
+# whisper's /health answers even when it cannot transcribe (GPU out of memory, a stuck job), and systemd keeps it
+# "active". So every few minutes the tick sends a short speech sample to whisper on this PC and checks the words.
+# After `fails` failed checks in a row it restarts the service, at most once per `cooldown`. Not while held (Stop
+# in the app), and not while it is not running at all (systemd and Start handle that).
+WHISPER_CHECK = os.path.join(HOME, "whisper-check.json")
+WHISPER_DEFAULTS = {
+    "on": True, "service": "whisper.service", "url": "http://127.0.0.1:9000/v1/audio/transcriptions",
+    "env_file": "~/whisper/whisper.env", "key_var": "WHISPER_API_KEY",
+    "sample": "~/whisper/jfk.wav", "expect": "ask not what your country can do for you",
+    "every": 300, "timeout": 30, "fails": 2, "cooldown": 900,
+}
+
+
+def whisper_settings(config):
+    return {**WHISPER_DEFAULTS, **(config.get("whisper_check") or {})}
+
+
+def env_value(path, name):
+    try:
+        with open(os.path.expanduser(path)) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k.strip() == name:
+                    return v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def heard_share(expect, text):
+    words = lambda t: re.findall(r"[a-z0-9']+", (t or "").lower())
+    want = words(expect)
+    got = set(words(text))
+    return sum(w in got for w in want) / len(want) if want else 1.0
+
+
+def whisper_transcribe(w):
+    """{ok, ms, text, error}: one real request, the way a phone makes it (multipart, Bearer key)."""
+    import urllib.error
+    import urllib.request
+    try:
+        with open(os.path.expanduser(w["sample"]), "rb") as f:
+            audio = f.read()
+    except OSError:
+        return {"ok": None, "ms": None, "text": "", "error": f"no speech sample at {w['sample']}, nothing checked"}
+    b = "mvi" + uuid.uuid4().hex
+    body = b"".join([
+        f'--{b}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-1\r\n'.encode(),
+        f'--{b}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n'.encode(),
+        f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode(),
+        audio, f"\r\n--{b}--\r\n".encode()])
+    headers = {"Content-Type": f"multipart/form-data; boundary={b}"}
+    key = env_value(w["env_file"], w["key_var"])
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    t0 = time.time()
+    ms = lambda: int((time.time() - t0) * 1000)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(w["url"], data=body, headers=headers), timeout=w["timeout"]) as r:
+            text = (json.loads(r.read().decode("utf-8", "replace")).get("text") or "").strip()
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:160].strip()
+        return {"ok": False, "ms": ms(), "text": "", "error": f"HTTP {e.code}" + (f": {detail}" if detail else "")}
+    except (OSError, ValueError) as e:  # refused, timed out, not JSON
+        reason = getattr(e, "reason", None) or e
+        return {"ok": False, "ms": ms(), "text": "", "error": "no answer within %ss" % w["timeout"] if "timed out" in str(reason) else str(reason)[:160]}
+    if heard_share(w["expect"], text) < 0.5:
+        return {"ok": False, "ms": ms(), "text": text[:120], "error": f'wrong words: heard "{text[:80]}"' if text else "no words heard in the sample"}
+    return {"ok": True, "ms": ms(), "text": text[:120], "error": None}
+
+
+def whisper_check(config, now, force=False):
+    """Runs from tick. Returns the saved result, or None when it was not due or another check is running."""
+    w = whisper_settings(config)
+    if not w["on"] or not SAFE_NAME.match(w["service"]):
+        return None
+    os.makedirs(HOME, exist_ok=True)
+    with open(os.path.join(HOME, "whisper-check.lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None  # the last tick's check is still waiting on whisper
+        last = read_json(WHISPER_CHECK, {})
+        if not force and now - last.get("at", 0) < w["every"] - 5:
+            return None
+        known = read_json(SERVICES, {})
+        s = next((v for v in known.values() if v["kind"].startswith("systemd") and v["name"] == w["service"]), None)
+        if not s:
+            return None  # this PC has no whisper (or it never used a GPU here)
+        r = {"at": now, "service": w["service"], "fails": 0, "restarted_at": last.get("restarted_at"),
+             "restart_error": last.get("restart_error")}
+        if s.get("held") or not is_running(s, []):
+            r.update(ok=None, ms=None, text="", error="not running, nothing checked")
+        else:
+            r.update(whisper_transcribe(w))
+            r["fails"] = (last.get("fails", 0) + 1) if r["ok"] is False else 0
+        if r["ok"] is False and r["fails"] >= w["fails"] and now - (last.get("restarted_at") or 0) >= w["cooldown"]:
+            code, out, err = (run_cmd(["systemctl", "--user", "restart", w["service"]], timeout=60) if s["kind"] == "systemd-user"
+                              else run_cmd(["sudo", "-n", "systemctl", "restart", w["service"]], timeout=60))
+            r["restarted_at"] = now
+            r["restart_error"] = None if code == 0 else (
+                f"restart needs sudo. Allow it once on the PC with: echo \"$USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart {w['service']}\" | sudo tee /etc/sudoers.d/mvi-whisper-restart"
+                if "password" in (err or "").lower() else last_line(out, err, "restart failed"))
+            print(time.strftime("%F %T"), f"whisper check failed {r['fails']}x ({r['error']}):",
+                  "restarted" if code == 0 else "restart failed: " + r["restart_error"], file=sys.stderr)
+        if r["ok"] and last.get("ok") is False:
+            print(time.strftime("%F %T"), f"whisper check passes again ({r['ms']} ms)", file=sys.stderr)
+        write_json(WHISPER_CHECK, r)
+        return r
+
+
+def whisper_check_view():
+    r = read_json(WHISPER_CHECK, {})
+    return {k: r.get(k) for k in ("at", "ok", "ms", "error", "fails", "restarted_at", "restart_error", "service")} if r else None
+
 def cmd_services(args):
     action, sid = args.get("action"), args.get("id")
     message = ""
@@ -758,7 +875,7 @@ def cmd_services(args):
     elif action == "forget":
         with locked_services() as known:
             known.pop(sid, None)
-    print(json.dumps({"services": services_list(), "message": message}))
+    print(json.dumps({"services": with_whisper_check(services_list()), "message": message}))
 
 
 def tail(path, max_bytes=40000):
@@ -796,8 +913,19 @@ def cmd_status(args):
         "must_be_free": must_be_free(sched, now), "next_change": next_change(sched, now),
         "gpus": gpu_info(), "log_id": log_id,
         "log": tail(os.path.join(job_dir(log_id), "log.txt")) if log_id and log_id.isalnum() else "",
-        "results": results, "services": services_safe(),
+        "results": results, "services": with_whisper_check(services_safe()),
     }))
+
+
+def with_whisper_check(services):
+    try:
+        c = whisper_check_view()
+    except (OSError, ValueError):
+        c = None
+    for v in services:
+        if c and v.get("name") == c.get("service"):
+            v["check"] = c
+    return services
 
 
 def crontab_lines():
@@ -818,13 +946,20 @@ def cmd_tick(_):
     with locked_state() as state:
         tick(state, read_json(CONFIG, DEFAULT_CONFIG), time.time())
     keep_boot_choices()
+    whisper_check(read_json(CONFIG, DEFAULT_CONFIG), time.time())  # after the state lock: it can wait on whisper
+
+
+def cmd_whisper_check(_):
+    """Check whisper now, from a shell on the PC: agent.py whisper-check"""
+    print(json.dumps(whisper_check(read_json(CONFIG, DEFAULT_CONFIG), time.time(), force=True)))
 
 
 if __name__ == "__main__":
     commands = {"add": cmd_add, "stop": cmd_stop, "pause": cmd_pause, "resume": cmd_resume, "pauses": cmd_pauses, "clear": cmd_clear, "config": cmd_config,
-                "status": cmd_status, "services": cmd_services, "install-cron": cmd_install_cron, "tick": cmd_tick}
+                "status": cmd_status, "services": cmd_services, "install-cron": cmd_install_cron, "tick": cmd_tick,
+                "whisper-check": cmd_whisper_check}
     name = sys.argv[1] if len(sys.argv) > 1 else ""
     if name not in commands:
         raise SystemExit("usage: agent.py " + "|".join(commands))
-    raw = "" if name in ("tick", "install-cron") or sys.stdin.isatty() else sys.stdin.read()
+    raw = "" if name in ("tick", "install-cron", "whisper-check") or sys.stdin.isatty() else sys.stdin.read()
     commands[name](json.loads(raw) if raw.strip() else {})
