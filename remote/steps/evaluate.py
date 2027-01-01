@@ -73,14 +73,33 @@ PROMPTS = [
 ]
 
 
+class AnswerRepetitionPenalty:
+    """Like repetition_penalty, but only over the answer's own tokens and never on the stop tokens.
+    The built-in one also counts the prompt, which holds <|im_end|>, so it pushed the model off its stop token."""
+
+    def __init__(self, penalty, start, spare):
+        self.penalty, self.start, self.spare = penalty, start, spare
+
+    def __call__(self, input_ids, scores):
+        seen = input_ids[:, self.start:]
+        if seen.size(1) == 0:
+            return scores
+        old = scores.gather(1, seen)
+        new = torch.where(old < 0, old * self.penalty, old / self.penalty)
+        return scores.scatter(1, seen, torch.where(torch.isin(seen, self.spare), old, new))
+
+
 @torch.no_grad()
 def samples():
+    from transformers import LogitsProcessorList
     out = [f"{p['model']}  (trained up to: {stage or 'nothing yet, this is the base model'})", time.strftime("%Y-%m-%d %H:%M"), ""]
     eos = tok.convert_tokens_to_ids("<|im_end|>")
+    stops = [eos] + ([tok.eos_token_id] if tok.eos_token_id not in (None, eos) else [])
     for i, q in enumerate(PROMPTS, 1):
         x = tok(common.chat_prompt(q), return_tensors="pt", add_special_tokens=False).input_ids.to(device)
+        penalty = AnswerRepetitionPenalty(1.1, x.size(1), torch.tensor(stops, device=device))
         y = model.generate(x, attention_mask=torch.ones_like(x), max_new_tokens=256, do_sample=False,
-                           repetition_penalty=1.1, eos_token_id=eos, pad_token_id=eos)
+                           logits_processor=LogitsProcessorList([penalty]), eos_token_id=stops, pad_token_id=eos)
         a = tok.decode(y[0, x.size(1):], skip_special_tokens=True).strip()
         out += [f"### {i}. {q}", a, ""]
         print(f"{i}/{len(PROMPTS)}  {q}", flush=True)

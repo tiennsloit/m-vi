@@ -108,9 +108,17 @@ model.config.use_cache = False
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
 
 torch.manual_seed(42)
+# Chat stages must learn to end a turn with <|im_end|>. Its embedding row is barely trained in a base
+# model and "all-linear" LoRA can't reach it, so the model emitted a look-alike junk token instead.
+# Train just that row (tied to the output layer in Qwen3, so both sides learn).
+chat_tokens = {}
+if kind in ("sft", "dpo"):
+    from transformers import AutoTokenizer
+    chat_tokens = {"trainable_token_indices": {"embed_tokens": [
+        AutoTokenizer.from_pretrained(p["model"]).convert_tokens_to_ids("<|im_end|>")]}}
 model = get_peft_model(model, LoraConfig(
     r=int(p["lora_r"]), lora_alpha=2 * int(p["lora_r"]), lora_dropout=0.0,
-    target_modules="all-linear", task_type="CAUSAL_LM"))
+    target_modules="all-linear", task_type="CAUSAL_LM", **chat_tokens))
 model.enable_input_require_grads()
 # Checkpointing recomputes activations (~30% slower) to save memory. "auto": only when the
 # weights take more than a third of the GPU; small models train faster without it.
